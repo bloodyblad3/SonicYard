@@ -2,7 +2,7 @@
 mod smtc;
 
 #[cfg(windows)]
-pub use smtc::SmtcSource;
+pub use smtc::{SmtcArtworkSource, SmtcSource};
 
 #[cfg(windows)]
 pub trait PlaybackSource {

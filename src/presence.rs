@@ -150,6 +150,10 @@ fn activity_payload(playback: &Playback, share_button: bool) -> Value {
         "state": truncate(&playback.track.artist, MAX_TEXT_CHARS)
     });
 
+    if let Some(cover_url) = &playback.track.cover_url {
+        activity["assets"] = json!({ "large_image": cover_url });
+    }
+
     if playback.state == PlaybackState::Playing {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -302,6 +306,32 @@ mod tests {
 
         assert!(
             url.len() <= "https://music.yandex.ru/search?text=".len() + MAX_ENCODED_QUERY_BYTES
+        );
+    }
+
+    #[test]
+    fn publishes_an_available_cover_url_as_the_large_image() {
+        let mut playback = Playback {
+            track: crate::domain::Track {
+                title: "Название".to_owned(),
+                artist: "Исполнитель".to_owned(),
+                cover_url: Some("https://imgdb.io/abc.jpg".to_owned()),
+            },
+            state: PlaybackState::Playing,
+            position: Duration::from_secs(5),
+            duration: Some(Duration::from_secs(60)),
+            source_id: "YandexMusic".to_owned(),
+        };
+
+        assert_eq!(
+            activity_payload(&playback, false)["assets"]["large_image"],
+            "https://imgdb.io/abc.jpg"
+        );
+        playback.track.cover_url = None;
+        assert!(
+            activity_payload(&playback, false)
+                .get("assets")
+                .is_none()
         );
     }
 }

@@ -16,8 +16,15 @@
   remain in the `details` and `state` fields. The IPC response verifies payload
   acceptance, but visual rendering of the changed name needs a client check.
 - A named Windows mutex now prevents multiple SonicYard tray processes.
-- SMTC's thumbnail is a stream, not a public URL. Per-track cover publication
-  is not implemented. Track IDs are also unavailable from the selected source.
+- Per-track cover publication is opt-in via `--share-cover`. The source worker
+  reads a thumbnail only for the exact current source/title/artist match; the
+  uploader accepts JPEG/PNG/GIF/WebP headers up to 8 MiB and uses a bounded
+  background worker. It posts once per track to `imgdb.io`, requests a
+  one-hour expiry, uses HTTPS with redirects disabled and an eight-second
+  timeout, and caches only the last result. The public upload sends original
+  bytes without decoding or stripping metadata; the host's actual retention
+  policy was not independently verified. The flag is off by default.
+- Track IDs remain unavailable from SMTC.
 - Browser media identity is process-level; separate tabs cannot be reliably
   identified. `--source-match` is an explicit user filter, not proof the tab is
   Yandex Music.
@@ -120,7 +127,8 @@ Research references: [SMTC manager](https://learn.microsoft.com/en-us/uwp/api/wi
 
 | Crate | Purpose | Alternative / reason |
 |---|---|---|
-| `windows` | SMTC and Win32 tray/message loop | Native Windows APIs; avoids a cross-platform GUI stack for this Windows-only target. |
+| `windows` | SMTC, thumbnail streams and Win32 tray/message loop | Native Windows APIs; avoids a cross-platform GUI stack for this Windows-only target. |
+| `ureq` | HTTPS artwork upload, only with `--share-cover` | Synchronous, timeout-bounded client using Windows native TLS; less runtime overhead than adding an async stack. |
 | `serde_json` | Encode and decode Discord IPC JSON frames | Discord RPC wire format uses JSON; no extra RPC framework. |
 | `tracing`, `tracing-subscriber` | Structured diagnostics and environment filter | Standard synchronous logging without a runtime. |
 | `thiserror` | Typed library errors | Avoids opaque strings at adapter boundaries. |

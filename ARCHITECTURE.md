@@ -36,7 +36,13 @@ Russian alias `яндекс` in the app identity; this covers localized IDs such
 browser-hosted Yandex Music cannot reliably be distinguished from other media
 tabs. A Windows named mutex prevents a second SonicYard tray instance.
 SMTC's thumbnail is a stream, not a public image URL or track ID; the current
-adapter does not publish per-track artwork.
+adapter does not publish per-track artwork unless `--share-cover` is explicitly
+enabled. In that mode a dedicated worker reads the thumbnail only for the
+current matching source/title/artist, caps it at 8 MiB, validates its image
+header, and uploads it to `imgdb.io` with a one-hour requested TTL. One pending
+job and one cached result bound work and memory. The HTTPS request has an
+eight-second timeout and does not follow redirects. Uploads are public; the
+original image bytes are not re-encoded, so embedded metadata is not stripped.
 
 ## Platform and integration choices
 
@@ -51,6 +57,9 @@ adapter does not publish per-track artwork.
   supplied in the separate `details` and `state` fields. The RPC response
   confirms Discord accepts the activity payload, but the latest visual
   rendering still needs confirmation in the Discord client.
+- Per-track artwork is opt-in. A synchronous `ureq` client using Windows'
+  native TLS runs only in the dedicated artwork thread; no image library or
+  async runtime is added. Only `imgdb.io` is used to limit external recipients.
 - SMTC does not expose a Yandex track ID or artwork URL. The optional
   button opens a Yandex Music search URL made from artist and title; it cannot
   guarantee an exact track match. It is HTTPS, not localhost or a custom
@@ -65,13 +74,12 @@ adapter does not publish per-track artwork.
 
 ## Dependencies
 
-Keep the runtime synchronous. Use `windows` for SMTC and the Win32 tray/message
-loop, `serde_json` for Discord's documented JSON RPC payload, `tracing` and
-`tracing-subscriber` for diagnostics, `thiserror` in library code, and `anyhow`
-at the executable boundary. Avoid HTTP clients, Yandex API tokens, async
-runtimes and image decoders: this implementation makes no Yandex API calls.
-Each dependency's actual resolved version and feature set belongs in
-`Cargo.lock` and `AUDIT.md`.
+Keep the runtime synchronous. Use `windows` for SMTC, thumbnail streams and the
+Win32 tray/message loop, `ureq` only for opt-in bounded HTTPS artwork upload,
+`serde_json` for Discord RPC, `tracing` and `tracing-subscriber` for diagnostics,
+`thiserror` in library code, and `anyhow` at the executable boundary. Avoid
+Yandex API tokens, async runtimes and image decoders. Each dependency's actual
+resolved version and feature set belongs in `Cargo.lock` and `AUDIT.md`.
 
 ## Release profile
 

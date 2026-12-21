@@ -17,9 +17,10 @@ use windows::{
 };
 
 use crate::{
+    cover::{CoverKey, CoverWorker, ImgDbUploader},
     domain::{Playback, PlaybackState},
     presence::{DiscordIpc, PresencePublisher},
-    source::{PlaybackSource, SmtcSource},
+    source::{PlaybackSource, SmtcArtworkSource, SmtcSource},
 };
 
 const SAMPLE_INTERVAL: Duration = Duration::from_millis(1_500);
@@ -34,7 +35,8 @@ pub enum ConfigError {
     #[error("unknown argument: {0}")]
     UnknownArgument(String),
     #[error(
-        "usage: sonicyard --discord-app-id ID [--source-match TEXT] [--share-button]\n\
+        "usage: sonicyard --discord-app-id ID [--source-match TEXT] \
+         [--share-button] [--share-cover]\n\
          Alternatively set SONICYARD_DISCORD_APP_ID. \
          Browser sessions can be selected with --source-match."
     )]
@@ -47,6 +49,8 @@ pub enum ConfigError {
 pub enum AppError {
     #[error("could not start playback worker: {0}")]
     WorkerSpawn(#[from] std::io::Error),
+    #[error("could not start artwork worker: {0}")]
+    ArtworkWorkerSpawn(std::io::Error),
     #[error("playback worker thread panicked")]
     WorkerPanicked,
     #[error("could not create the single-instance lock: {0}")]
@@ -60,6 +64,7 @@ pub struct Config {
     pub application_id: String,
     pub source_match: String,
     pub share_button: bool,
+    pub share_cover: bool,
 }
 
 impl Config {
@@ -67,6 +72,7 @@ impl Config {
         let mut application_id = std::env::var("SONICYARD_DISCORD_APP_ID").ok();
         let mut source_match = "yandex".to_owned();
         let mut share_button = false;
+        let mut share_cover = false;
         let mut args = args.into_iter();
 
         while let Some(argument) = args.next() {
@@ -79,6 +85,7 @@ impl Config {
                     source_match = args.next().ok_or(ConfigError::MissingSourceMatchValue)?;
                 }
                 "--share-button" => share_button = true,
+                "--share-cover" => share_cover = true,
                 "--help" | "-h" => return Err(ConfigError::Help),
                 other => return Err(ConfigError::UnknownArgument(other.to_owned())),
             }
@@ -92,6 +99,7 @@ impl Config {
             application_id,
             source_match,
             share_button,
+            share_cover,
         })
     }
 }
@@ -103,9 +111,17 @@ pub fn run(config: Config) -> Result<(), AppError> {
     };
     let stopping = Arc::new(AtomicBool::new(false));
     let monitor_stopping = Arc::clone(&stopping);
+    let cover_worker = if config.share_cover {
+        Some(
+            CoverWorker::new(SmtcArtworkSource, ImgDbUploader::new())
+                .map_err(AppError::ArtworkWorkerSpawn)?,
+        )
+    } else {
+        None
+    };
     let worker = thread::Builder::new()
         .name("sonicyard-playback".to_owned())
-        .spawn(move || monitor_loop(config, monitor_stopping))?;
+        .spawn(move || monitor_loop(config, monitor_stopping, cover_worker))?;
 
     let tray_result = crate::tray::run(Arc::clone(&stopping)).map_err(AppError::Tray);
     stopping.store(true, Ordering::Release);
@@ -138,16 +154,56 @@ impl Drop for InstanceGuard {
     }
 }
 
-fn monitor_loop(config: Config, stopping: Arc<AtomicBool>) {
+fn monitor_loop(
+    config: Config,
+    stopping: Arc<AtomicBool>,
+    cover_worker: Option<CoverWorker>,
+) {
     let source = SmtcSource;
     let mut publisher = DiscordIpc::new(config.application_id, config.share_button);
     let mut last_key = None;
     let mut last_attempt = None;
+    let mut cover_key = None;
+    let mut cover_url = None;
+    let mut cover_requested = false;
 
     while !stopping.load(Ordering::Acquire) {
         let result = source.current(&config.source_match);
         match result {
-            Ok(playback) => {
+            Ok(mut playback) => {
+                if let Some(worker) = &cover_worker {
+                    let current_key = playback.as_ref().map(|item| {
+                        CoverKey::new(
+                            &item.source_id,
+                            &item.track.artist,
+                            &item.track.title,
+                        )
+                    });
+                    if current_key != cover_key {
+                        cover_key = current_key;
+                        cover_url = None;
+                        cover_requested = false;
+                    }
+
+                    if let Some(result) = worker.try_result() {
+                        if cover_key.as_ref() == Some(&result.key) {
+                            cover_requested = true;
+                            match result.url {
+                                Ok(url) => cover_url = url,
+                                Err(error) => warn!(%error, "track artwork is unavailable"),
+                            }
+                        }
+                    }
+
+                    if let Some(key) = &cover_key {
+                        if !cover_requested {
+                            cover_requested = worker.request(key.clone());
+                        }
+                    }
+                    if let Some(item) = playback.as_mut() {
+                        item.track.cover_url.clone_from(&cover_url);
+                    }
+                }
                 publish_if_changed(
                     &mut publisher,
                     playback.as_ref(),
@@ -164,7 +220,7 @@ fn monitor_loop(config: Config, stopping: Arc<AtomicBool>) {
 fn publish_if_changed(
     publisher: &mut impl PresencePublisher,
     playback: Option<&Playback>,
-    last_key: &mut Option<Option<(String, String, String, PlaybackState)>>,
+    last_key: &mut Option<Option<(String, String, String, PlaybackState, Option<String>)>>,
     last_attempt: &mut Option<Instant>,
 ) {
     let key = playback.map(|item| {
@@ -173,6 +229,7 @@ fn publish_if_changed(
             item.track.artist.clone(),
             item.track.title.clone(),
             item.state,
+            item.track.cover_url.clone(),
         )
     });
     if last_key.as_ref() == Some(&key) {
@@ -229,6 +286,15 @@ mod tests {
             duration: Some(Duration::from_secs(100)),
             source_id: "YandexMusic".to_owned(),
         }
+    }
+
+    #[test]
+    fn artwork_upload_requires_the_explicit_flag() {
+        let args = ["--discord-app-id", "123"].map(str::to_owned);
+        assert!(!Config::from_args(args).expect("configuration").share_cover);
+
+        let args = ["--discord-app-id", "123", "--share-cover"].map(str::to_owned);
+        assert!(Config::from_args(args).expect("configuration").share_cover);
     }
 
     #[test]
