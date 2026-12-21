@@ -26,12 +26,13 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: Test
         run: cargo test --all-targets
-      - name: Install cargo-audit
-        run: cargo install --locked cargo-audit
+      - name: Install audit tools
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit,cargo-deny
+          fallback: none
       - name: Audit dependencies
         run: cargo audit
-      - name: Install cargo-deny
-        run: cargo install --locked cargo-deny
       - name: Check dependency licenses and sources
         run: cargo deny check
       - name: Build release binary
