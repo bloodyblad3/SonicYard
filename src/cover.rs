@@ -1,7 +1,7 @@
 use std::{
     io::{Read, Write},
     sync::{
-        mpsc::{self, Receiver, SyncSender},
+        mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError},
         Arc,
     },
     thread::{self, JoinHandle},
@@ -86,12 +86,16 @@ impl CoverWorker {
         })
     }
 
-    pub fn request(&self, key: CoverKey) -> bool {
-        matches!(self.requests.try_send(key), Ok(()))
+    pub fn request(&self, key: CoverKey) -> Result<(), TrySendError<CoverKey>> {
+        self.requests.try_send(key)
     }
 
-    pub fn try_result(&self) -> Option<CoverResult> {
-        self.results.try_recv().ok()
+    pub fn try_result(&self) -> Result<Option<CoverResult>, TryRecvError> {
+        match self.results.try_recv() {
+            Ok(result) => Ok(Some(result)),
+            Err(TryRecvError::Empty) => Ok(None),
+            Err(error @ TryRecvError::Disconnected) => Err(error),
+        }
     }
 }
 
@@ -127,7 +131,8 @@ impl ImgDbUploader {
 impl CoverUploader for ImgDbUploader {
     fn upload(&self, bytes: &[u8]) -> Result<String, String> {
         let (mime, extension) = image_format(bytes).map_err(|error| error.to_string())?;
-        let (boundary, body) = multipart_body(bytes, mime, extension);
+        let (boundary, body) = multipart_body(bytes, mime, extension)
+            .map_err(|error| format!("could not build imgdb.io upload body: {error}"))?;
         let response = self
             .agent
             .post(UPLOAD_ENDPOINT)
@@ -186,7 +191,7 @@ fn image_format(bytes: &[u8]) -> Result<(&'static str, &'static str), CoverError
     }
 }
 
-fn multipart_body(bytes: &[u8], mime: &str, extension: &str) -> (String, Vec<u8>) {
+fn multipart_body(bytes: &[u8], mime: &str, extension: &str) -> std::io::Result<(String, Vec<u8>)> {
     let nonce = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -198,11 +203,10 @@ fn multipart_body(bytes: &[u8], mime: &str, extension: &str) -> (String, Vec<u8>
         "--{boundary}\r\nContent-Disposition: form-data; name=\"ttl\"\r\n\r\n3600\r\n\
          --{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"cover.{extension}\"\r\n\
          Content-Type: {mime}\r\n\r\n"
-    )
-    .expect("writing to a Vec cannot fail");
+    )?;
     body.extend_from_slice(bytes);
-    write!(body, "\r\n--{boundary}--\r\n").expect("writing to a Vec cannot fail");
-    (boundary, body)
+    write!(body, "\r\n--{boundary}--\r\n")?;
+    Ok((boundary, body))
 }
 
 fn parse_imgdb_response(payload: &Value, now: f64) -> Result<String, CoverError> {
@@ -272,6 +276,14 @@ mod tests {
         }
     }
 
+    struct PanickingSource;
+
+    impl ThumbnailSource for PanickingSource {
+        fn read_thumbnail(&self, _: &CoverKey) -> Result<Option<Vec<u8>>, String> {
+            panic!("thumbnail worker test panic");
+        }
+    }
+
     #[test]
     fn accepts_supported_bounded_image_headers() {
         assert_eq!(
@@ -327,7 +339,7 @@ mod tests {
             .expect("worker thread should start");
         let key = CoverKey::new("YandexMusic", "Artist", "Track");
 
-        assert!(worker.request(key.clone()));
+        assert!(worker.request(key.clone()).is_ok());
         assert_eq!(
             worker
                 .results
@@ -336,7 +348,7 @@ mod tests {
                 .url,
             Ok(Some("https://imgdb.io/abc.jpg".to_owned()))
         );
-        assert!(worker.request(key));
+        assert!(worker.request(key).is_ok());
         worker
             .results
             .recv_timeout(Duration::from_secs(2))
@@ -344,12 +356,34 @@ mod tests {
 
         assert_eq!(uploads.load(Ordering::SeqCst), 1);
 
-        assert!(worker.request(CoverKey::new("YandexMusic", "Artist", "Next Track")));
+        assert!(worker
+            .request(CoverKey::new("YandexMusic", "Artist", "Next Track"))
+            .is_ok());
         worker
             .results
             .recv_timeout(Duration::from_secs(2))
             .expect("new track result");
 
         assert_eq!(uploads.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn reports_a_disconnected_worker_channel() {
+        let worker = CoverWorker::new(PanickingSource, FakeUploader(Arc::new(AtomicUsize::new(0))))
+            .expect("worker thread should start");
+        let key = CoverKey::new("YandexMusic", "Artist", "Track");
+
+        assert!(worker.request(key.clone()).is_ok());
+        for _ in 0..200 {
+            if matches!(worker.try_result(), Err(TryRecvError::Disconnected)) {
+                assert!(matches!(
+                    worker.request(key),
+                    Err(TrySendError::Disconnected(_))
+                ));
+                return;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        panic!("artwork worker did not report disconnection");
     }
 }

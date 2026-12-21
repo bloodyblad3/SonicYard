@@ -62,7 +62,7 @@ pub enum AppError {
     #[error("could not create the single-instance lock: {0}")]
     InstanceMutex(#[from] windows::core::Error),
     #[error(transparent)]
-    Tray(windows::core::Error),
+    Tray(#[from] crate::tray::TrayError),
 }
 
 #[derive(Clone, Debug)]
@@ -96,7 +96,10 @@ impl Config {
         let application_id = application_id
             .filter(|value| !value.trim().is_empty())
             .ok_or(ConfigError::MissingApplicationId)?;
-        if !application_id.chars().all(|character| character.is_ascii_digit()) {
+        if !application_id
+            .chars()
+            .all(|character| character.is_ascii_digit())
+        {
             return Err(ConfigError::InvalidApplicationId);
         }
 
@@ -115,6 +118,7 @@ pub fn run(config: Config) -> Result<(), AppError> {
     };
     let stopping = Arc::new(AtomicBool::new(false));
     let monitor_stopping = Arc::clone(&stopping);
+    let tray_config = config.clone();
     let cover_worker = if config.share_cover {
         match ImgDbUploader::new() {
             Ok(uploader) => match CoverWorker::new(SmtcArtworkSource, uploader) {
@@ -136,7 +140,7 @@ pub fn run(config: Config) -> Result<(), AppError> {
         .name("sonicyard-playback".to_owned())
         .spawn(move || monitor_loop(config, monitor_stopping, cover_worker))?;
 
-    let tray_result = crate::tray::run(Arc::clone(&stopping)).map_err(AppError::Tray);
+    let tray_result = crate::tray::run(Arc::clone(&stopping), &tray_config);
     stopping.store(true, Ordering::Release);
     worker.join().map_err(|_| AppError::WorkerPanicked)?;
     tray_result?;
@@ -177,23 +181,25 @@ fn monitor_loop(config: Config, stopping: Arc<AtomicBool>, cover_worker: Option<
     let mut cover_key = None;
     let mut cover_url = None;
     let mut cover_requested = false;
+    let mut cover_worker_disconnected = false;
 
     while !stopping.load(Ordering::Acquire) {
-        let observed = match source.current() {
-            Ok(playback) => playback,
-            Err(error) => {
-                warn!(%error, "could not read Windows media session");
-                None
-            }
-        };
-        if let Some(item) = &observed {
+        let sample = source.current();
+        if let Ok(Some(item)) = &sample {
             debug!(
                 state = ?item.state,
                 position_ms = item.position.as_millis(),
                 "sampled Yandex Music SMTC playback"
             );
         }
-        let mut playback = paused_position.update(observed);
+        let mut playback = match paused_position.update_result(sample) {
+            Ok(playback) => playback,
+            Err(error) => {
+                warn!(%error, "could not read Windows media session");
+                thread::sleep(SAMPLE_INTERVAL);
+                continue;
+            }
+        };
         if let Some(item) = &playback {
             debug!(
                 state = ?item.state,
@@ -212,24 +218,43 @@ fn monitor_loop(config: Config, stopping: Arc<AtomicBool>, cover_worker: Option<
                 cover_requested = false;
             }
 
-            if let Some(result) = worker.try_result() {
-                if cover_key.as_ref() == Some(&result.key) {
-                    cover_requested = true;
-                    match result.url {
-                        Ok(url) => {
-                            if url.is_some() {
-                                info!("uploaded current track artwork to imgdb.io");
+            if !cover_worker_disconnected {
+                match worker.try_result() {
+                    Ok(Some(result)) => {
+                        if cover_key.as_ref() == Some(&result.key) {
+                            cover_requested = true;
+                            match result.url {
+                                Ok(url) => {
+                                    if url.is_some() {
+                                        info!("uploaded current track artwork to imgdb.io");
+                                    }
+                                    cover_url = url;
+                                }
+                                Err(error) => warn!(%error, "track artwork is unavailable"),
                             }
-                            cover_url = url;
                         }
-                        Err(error) => warn!(%error, "track artwork is unavailable"),
+                    }
+                    Ok(None) => {}
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        tracing::error!("artwork worker disconnected; disabling further requests");
+                        cover_worker_disconnected = true;
                     }
                 }
             }
 
             if let Some(key) = &cover_key {
-                if !cover_requested {
-                    cover_requested = worker.request(key.clone());
+                if !cover_requested && !cover_worker_disconnected {
+                    match worker.request(key.clone()) {
+                        Ok(()) => cover_requested = true,
+                        Err(std::sync::mpsc::TrySendError::Full(_)) => {}
+                        Err(std::sync::mpsc::TrySendError::Disconnected(_)) => {
+                            tracing::error!(
+                                "artwork worker disconnected; disabling further requests"
+                            );
+                            cover_worker_disconnected = true;
+                        }
+                    }
                 }
             }
             if let Some(item) = playback.as_mut() {
@@ -256,6 +281,13 @@ struct PausedPosition {
 }
 
 impl PausedPosition {
+    fn update_result<E>(
+        &mut self,
+        sample: Result<Option<Playback>, E>,
+    ) -> Result<Option<Playback>, E> {
+        sample.map(|playback| self.update(playback))
+    }
+
     fn update(&mut self, playback: Option<Playback>) -> Option<Playback> {
         let Some(mut playback) = playback else {
             self.track = None;
@@ -545,6 +577,31 @@ mod tests {
         assert!(tracker.update(Some(stopped)).is_none());
         assert!(tracker.update(Some(unknown)).is_none());
         assert!(tracker.update(None).is_none());
+    }
+
+    #[test]
+    fn transient_source_error_preserves_paused_position() {
+        let mut tracker = PausedPosition::default();
+        let mut paused = playback();
+        paused.state = PlaybackState::Paused;
+        paused.position = Duration::from_secs(10);
+
+        assert!(tracker
+            .update_result::<&str>(Ok(Some(paused.clone())))
+            .is_ok());
+        assert_eq!(
+            tracker.update_result::<&str>(Err("temporary SMTC error")),
+            Err("temporary SMTC error")
+        );
+
+        paused.position = Duration::from_secs(20);
+        assert_eq!(
+            tracker
+                .update_result::<&str>(Ok(Some(paused)))
+                .expect("playback sample")
+                .map(|item| item.position),
+            Some(Duration::from_secs(10))
+        );
     }
 
     #[test]

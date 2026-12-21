@@ -93,8 +93,12 @@ impl DiscordIpc {
             },
             "nonce": nonce
         });
+        let Some(pipe) = self.pipe.as_mut() else {
+            return Err(PresenceError::Protocol(
+                "Discord IPC pipe was not connected".to_owned(),
+            ));
+        };
         let result = (|| {
-            let pipe = self.pipe.as_mut().expect("connected above");
             write_frame(pipe, 1, &serde_json::to_vec(&request)?)?;
             loop {
                 let (opcode, response) = read_frame(pipe)?;
@@ -236,8 +240,8 @@ fn write_frame<W: Write>(writer: &mut W, opcode: u32, payload: &[u8]) -> io::Res
 fn read_frame<R: Read>(reader: &mut R) -> Result<(u32, Value), PresenceError> {
     let mut header = [0; 8];
     reader.read_exact(&mut header)?;
-    let opcode = u32::from_le_bytes(header[..4].try_into().expect("fixed-size header"));
-    let length = u32::from_le_bytes(header[4..].try_into().expect("fixed-size header"));
+    let opcode = u32::from_le_bytes([header[0], header[1], header[2], header[3]]);
+    let length = u32::from_le_bytes([header[4], header[5], header[6], header[7]]);
     if length > MAX_RPC_FRAME_BYTES {
         return Err(PresenceError::Protocol(
             "RPC frame exceeds the configured size limit".to_owned(),
@@ -254,22 +258,33 @@ fn truncate(value: &str, max_chars: usize) -> String {
 }
 
 fn yandex_search_url(query: &str) -> String {
-    let mut encoded = String::new();
+    let mut encoded = String::with_capacity(query.len().min(MAX_ENCODED_QUERY_BYTES));
     for character in query.chars() {
-        let encoded_character = character
-            .to_string()
-            .bytes()
+        let mut character_bytes = [0; 4];
+        let bytes = character.encode_utf8(&mut character_bytes).as_bytes();
+        let encoded_length = bytes
+            .iter()
             .map(|byte| match byte {
-                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
-                    (byte as char).to_string()
-                }
-                _ => format!("%{byte:02X}"),
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => 1,
+                _ => 3,
             })
-            .collect::<String>();
-        if encoded.len() + encoded_character.len() > MAX_ENCODED_QUERY_BYTES {
+            .sum::<usize>();
+        if encoded.len().saturating_add(encoded_length) > MAX_ENCODED_QUERY_BYTES {
             break;
         }
-        encoded.push_str(&encoded_character);
+        for byte in bytes {
+            match byte {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                    encoded.push(*byte as char);
+                }
+                _ => {
+                    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+                    encoded.push('%');
+                    encoded.push(HEX[(byte >> 4) as usize] as char);
+                    encoded.push(HEX[(byte & 0x0f) as usize] as char);
+                }
+            }
+        }
     }
     format!("https://music.yandex.ru/search?text={encoded}")
 }

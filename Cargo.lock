@@ -605,6 +605,7 @@ dependencies = [
  "tracing-subscriber",
  "ureq",
  "windows",
+ "winreg",
 ]
 
 [[package]]
