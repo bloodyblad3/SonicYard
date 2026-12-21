@@ -29,10 +29,11 @@ for the lifetime of the app and publish only when the track or play/pause state
 changes; Discord timestamps render progress without periodic updates.
 
 The current session is selected by Windows. By default the source filter looks
-for `yandex` in its app identity. `--source-match` can select a browser process,
-but browser-hosted Yandex Music cannot reliably be distinguished from other
-media tabs. SMTC's thumbnail is a stream, not a public image URL or track ID;
-the current adapter does not publish per-track artwork.
+for `yandex` and its Russian alias `яндекс` in the app identity; this covers
+localized IDs such as `Яндекс Музыка.exe`. `--source-match` can select a
+browser process, but browser-hosted Yandex Music cannot reliably be
+distinguished from other media tabs. SMTC's thumbnail is a stream, not a public
+image URL or track ID; the current adapter does not publish per-track artwork.
 
 ## Platform and integration choices
 
