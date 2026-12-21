@@ -163,12 +163,7 @@ fn activity_payload(playback: &Playback, share_button: bool, include_cover: bool
         "state": truncate(&playback.track.artist, MAX_TEXT_CHARS)
     });
 
-    if let Some(cover_url) = playback
-        .track
-        .cover_url
-        .as_ref()
-        .filter(|_| include_cover)
-    {
+    if let Some(cover_url) = playback.track.cover_url.as_ref().filter(|_| include_cover) {
         activity["assets"] = json!({ "large_image": cover_url });
     }
 
@@ -346,7 +341,9 @@ mod tests {
             "https://imgdb.io/abc.jpg"
         );
         playback.track.cover_url = None;
-        assert!(activity_payload(&playback, false, true).get("assets").is_none());
+        assert!(activity_payload(&playback, false, true)
+            .get("assets")
+            .is_none());
     }
 
     #[test]
