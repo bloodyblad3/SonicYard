@@ -26,6 +26,21 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: Test
         run: cargo test --all-targets
+      - name: Install cargo-audit
+        run: cargo install --locked cargo-audit
+      - name: Audit dependencies
+        run: cargo audit
+      - name: Install cargo-deny
+        run: cargo install --locked cargo-deny
+      - name: Check dependency licenses and sources
+        run: cargo deny check
+      - name: Build release binary
+        run: cargo build --release --locked
+      - name: Report release binary size
+        shell: pwsh
+        run: |
+          $binary = Get-Item target/release/sonicyard.exe
+          Write-Host "Release binary size: $($binary.Length) bytes"
       - name: Preserve lockfile for the local checkout
         if: always()
         uses: actions/upload-artifact@v4
