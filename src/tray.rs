@@ -76,8 +76,8 @@ pub fn run(stopping: Arc<AtomicBool>) -> Result<()> {
     let tooltip = "SonicYard".encode_utf16().collect::<Vec<_>>();
     data.szTip[..tooltip.len()].copy_from_slice(&tooltip);
     if !unsafe { Shell_NotifyIconW(NIM_ADD, &data) }.as_bool() {
-        unsafe {
-            DestroyWindow(hwnd);
+        if let Err(error) = unsafe { DestroyWindow(hwnd) } {
+            tracing::warn!(%error, "could not destroy tray window after icon registration failed");
         }
         return Err(Error::from_win32());
     }
@@ -88,8 +88,12 @@ pub fn run(stopping: Arc<AtomicBool>) -> Result<()> {
         if received.0 == -1 {
             stopping.store(true, Ordering::Release);
             unsafe {
-                Shell_NotifyIconW(NIM_DELETE, &data);
-                DestroyWindow(hwnd);
+                if !Shell_NotifyIconW(NIM_DELETE, &data).as_bool() {
+                    tracing::warn!("could not remove tray icon");
+                }
+                if let Err(error) = DestroyWindow(hwnd) {
+                    tracing::warn!(%error, "could not destroy tray window");
+                }
             }
             return Err(Error::from_win32());
         }
@@ -97,15 +101,19 @@ pub fn run(stopping: Arc<AtomicBool>) -> Result<()> {
             break;
         }
         unsafe {
-            TranslateMessage(&message);
+            let _ = TranslateMessage(&message);
             DispatchMessageW(&message);
         }
     }
 
     stopping.store(true, Ordering::Release);
     unsafe {
-        Shell_NotifyIconW(NIM_DELETE, &data);
-        DestroyWindow(hwnd);
+        if !Shell_NotifyIconW(NIM_DELETE, &data).as_bool() {
+            tracing::warn!("could not remove tray icon");
+        }
+        if let Err(error) = DestroyWindow(hwnd) {
+            tracing::warn!(%error, "could not destroy tray window");
+        }
     }
     Ok(())
 }
@@ -147,15 +155,21 @@ unsafe fn show_menu(hwnd: HWND) -> Result<()> {
     let menu = unsafe { CreatePopupMenu()? };
     let label: PCWSTR = w!("Exit");
     if let Err(error) = unsafe { AppendMenuW(menu, MF_STRING, EXIT_COMMAND, label) } {
-        unsafe {
-            DestroyMenu(menu);
+        if let Err(cleanup_error) = unsafe { DestroyMenu(menu) } {
+            tracing::warn!(%cleanup_error, "could not destroy tray menu after menu item creation failed");
         }
         return Err(error);
     }
     unsafe {
-        SetForegroundWindow(hwnd);
-        TrackPopupMenu(menu, TPM_RIGHTBUTTON, point.x, point.y, None, hwnd, None);
-        DestroyMenu(menu);
+        if !SetForegroundWindow(hwnd).as_bool() {
+            tracing::debug!("could not activate tray window");
+        }
+        if !TrackPopupMenu(menu, TPM_RIGHTBUTTON, point.x, point.y, None, hwnd, None).as_bool() {
+            tracing::warn!("could not show tray menu");
+        }
+        if let Err(error) = DestroyMenu(menu) {
+            tracing::warn!(%error, "could not destroy tray menu");
+        }
     }
     Ok(())
 }
