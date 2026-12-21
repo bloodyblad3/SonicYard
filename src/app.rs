@@ -189,14 +189,12 @@ fn monitor_loop(config: Config, stopping: Arc<AtomicBool>, cover_worker: Option<
                 None
             }
         };
-        let mut playback = retention
-            .update(observed, Instant::now())
-            .cloned();
+        let mut playback = retention.update(observed, Instant::now()).cloned();
 
         if let Some(worker) = &cover_worker {
-            let current_key = playback.as_ref().map(|item| {
-                CoverKey::new(&item.source_id, &item.track.artist, &item.track.title)
-            });
+            let current_key = playback
+                .as_ref()
+                .map(|item| CoverKey::new(&item.source_id, &item.track.artist, &item.track.title));
             if current_key != cover_key {
                 cover_key = current_key;
                 cover_url = None;
@@ -249,13 +247,14 @@ impl PlaybackRetention {
     fn update(&mut self, current: Option<Playback>, now: Instant) -> Option<&Playback> {
         match current {
             Some(playback) if playback.state == PlaybackState::Stopped => {
-                let already_expired = self.expired_track.as_ref().is_some_and(
-                    |(source_id, artist, title)| {
-                        source_id == &playback.source_id
-                            && artist == &playback.track.artist
-                            && title == &playback.track.title
-                    },
-                );
+                let already_expired =
+                    self.expired_track
+                        .as_ref()
+                        .is_some_and(|(source_id, artist, title)| {
+                            source_id == &playback.source_id
+                                && artist == &playback.track.artist
+                                && title == &playback.track.title
+                        });
                 if !already_expired {
                     let track_changed = self
                         .playback
@@ -439,7 +438,9 @@ mod tests {
         let current = playback();
 
         assert_eq!(
-            retention.update(Some(current.clone()), start).map(|p| p.state),
+            retention
+                .update(Some(current.clone()), start)
+                .map(|p| p.state),
             Some(PlaybackState::Playing)
         );
         assert_eq!(
@@ -465,7 +466,9 @@ mod tests {
         stopped.position = Duration::from_secs(30);
 
         assert_eq!(
-            retention.update(Some(stopped.clone()), start).map(|p| p.position),
+            retention
+                .update(Some(stopped.clone()), start)
+                .map(|p| p.position),
             Some(Duration::from_secs(30))
         );
         stopped.position = Duration::from_secs(35);

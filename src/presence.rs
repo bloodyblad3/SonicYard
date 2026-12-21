@@ -155,9 +155,11 @@ impl PresencePublisher for DiscordIpc {
 fn activity_payload(playback: &Playback, share_button: bool, include_cover: bool) -> Value {
     let artist_state = match playback.state {
         PlaybackState::Playing => truncate(&playback.track.artist, MAX_TEXT_CHARS),
-        PlaybackState::Paused => {
-            state_with_timecode(&playback.track.artist, Some("Пауза"), playback_timecode(playback))
-        }
+        PlaybackState::Paused => state_with_timecode(
+            &playback.track.artist,
+            Some("Пауза"),
+            playback_timecode(playback),
+        ),
         PlaybackState::Stopped => state_with_timecode(
             &playback.track.artist,
             Some("Остановлено"),
@@ -425,10 +427,7 @@ mod tests {
         let paused = activity_payload(&playback, false, false);
 
         assert_eq!(paused["details"], "Название");
-        assert_eq!(
-            paused["state"],
-            "Исполнитель · Пауза · 1:23 / 1:01:05"
-        );
+        assert_eq!(paused["state"], "Исполнитель · Пауза · 1:23 / 1:01:05");
         assert!(paused.get("timestamps").is_none());
 
         playback.state = PlaybackState::Stopped;
@@ -458,7 +457,10 @@ mod tests {
             paused["state"].as_str().expect("state").chars().count(),
             MAX_TEXT_CHARS
         );
-        assert!(paused["state"].as_str().expect("state").ends_with("1:23 / 1:01:05"));
+        assert!(paused["state"]
+            .as_str()
+            .expect("state")
+            .ends_with("1:23 / 1:01:05"));
 
         playback.state = PlaybackState::Stopped;
         let stopped = activity_payload(&playback, false, false);

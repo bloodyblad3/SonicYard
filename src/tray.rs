@@ -17,8 +17,8 @@ use windows::{
                 AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
                 DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW, LoadCursorW, LoadIconW,
                 PostQuitMessage, RegisterClassW, SetForegroundWindow, TrackPopupMenu,
-                TranslateMessage, MF_STRING, MSG, TPM_RIGHTBUTTON, WINDOW_EX_STYLE, WINDOW_STYLE,
-                SW_SHOWNORMAL, WM_APP, WM_COMMAND, WM_DESTROY, WM_RBUTTONUP, WNDCLASSW,
+                TranslateMessage, MF_STRING, MSG, SW_SHOWNORMAL, TPM_RIGHTBUTTON, WINDOW_EX_STYLE,
+                WINDOW_STYLE, WM_APP, WM_COMMAND, WM_DESTROY, WM_RBUTTONUP, WNDCLASSW,
             },
         },
     },
@@ -175,10 +175,7 @@ unsafe fn show_menu(hwnd: HWND) -> Result<()> {
         GetCursorPos(&mut point)?;
     }
     let menu = unsafe { CreatePopupMenu()? };
-    let items = [
-        (GITHUB_COMMAND, w!("GitHub")),
-        (EXIT_COMMAND, w!("Exit")),
-    ];
+    let items = [(GITHUB_COMMAND, w!("GitHub")), (EXIT_COMMAND, w!("Exit"))];
     for (command, label) in items {
         let label: PCWSTR = label;
         if let Err(error) = unsafe { AppendMenuW(menu, MF_STRING, command, label) } {
