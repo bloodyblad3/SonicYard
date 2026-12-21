@@ -27,10 +27,11 @@
   track resolution is not guaranteed.
 
 ## Performance
-- [x] Measure release binary size in Windows CI (latest branch: 1,374,208 bytes).
+- [x] Measure release binary size in Windows CI (latest branch: 1,382,400 bytes).
 - [x] Measure playback RAM and CPU on a Windows host; results are in
   `AUDIT.md`.
-- [ ] Measure RAM and CPU with no active playback.
+- [x] Measure RAM and CPU with no active SMTC session; final-release sample is
+  recorded in `AUDIT.md`.
 
 ## Audit
 - [x] Run format, Clippy, tests, `cargo audit`, `cargo deny`, and release build
@@ -62,14 +63,14 @@
   the RPC update, but the activity text was not exposed by the UI text query.
 
 ## Third review: pause, stop, sharing and tray
-- [ ] Reproduce SMTC `Playing`, `Paused`, `Stopped`, and missing-session
+- [x] Reproduce SMTC `Playing`, `Paused`, `Stopped`, and missing-session
   transitions; identify why Discord falls back to app runtime on pause.
-- [ ] Keep paused position visible without letting the timestamp continue
+- [x] Keep paused position visible without letting the timestamp continue
   counting; preserve the active Rich Presence while playback is paused.
-- [ ] Retain the last track and timecode for 60 seconds after SMTC stops or
+- [x] Retain the last track and timecode for 60 seconds after SMTC stops or
   disappears, then clear the Discord activity once.
-- [ ] Repair the optional “Слушать вместе” button and verify its HTTPS target
+- [x] Repair the optional “Слушать вместе” button and verify its HTTPS target
   and Discord acceptance.
-- [ ] Add a tray-menu GitHub item that opens the SonicYard source repository.
-- [ ] Add focused regression tests, run Windows CI, verify runtime transitions,
+- [x] Add a tray-menu GitHub item that opens the SonicYard source repository.
+- [x] Add focused regression tests, run Windows CI, verify runtime transitions,
   update README and AUDIT, and measure final release size.

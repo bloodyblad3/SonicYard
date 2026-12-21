@@ -27,12 +27,20 @@
   advancing timestamps. The last track is retained for 60 seconds after SMTC
   reports Stopped or the session disappears; repeated stale Stopped samples
   cannot restart the timer or republish an expired activity. Resume clears the
-  retention timer. Regression tests cover pause, resume, stop, expiry and
-  stopped-session position stability; Windows runtime behavior is pending.
+  retention timer. On the live Yandex SMTC session, pause and resume commands
+  succeeded and SonicYard published each transition. Stop closed the SMTC
+  session; SonicYard cleared the Discord activity after 60 seconds and did not
+  republish it during the following 5 seconds. The client window stayed open,
+  but the closed SMTC session could not be resumed automatically after this
+  destructive stop test. Regression tests cover pause, resume, stop, expiry
+  and stopped-session position stability.
 - The Yandex HTTPS search button is enabled by default and can be disabled with
   `--no-share-button`. Discord rejection still retries without the button.
-  The tray context menu now has a GitHub item that opens the source repository.
-  Runtime click-through verification is pending.
+  The live Discord IPC accepted the activity with the button and emitted no
+  fallback warning. The tray context menu now has a GitHub item that invokes
+  `ShellExecuteW` for the source repository; its command handler was exercised
+  without a shell-launch error. Client-side visual rendering and navigation were
+  not independently observed.
 - Per-track cover publication is opt-in via `--share-cover`. The source worker
   reads a thumbnail only for the exact current source/title/artist match; the
   uploader accepts JPEG/PNG/GIF/WebP headers up to 8 MiB and uses a bounded
@@ -54,12 +62,12 @@
 
 - Local `cargo`, `rustc`, and `rustup` were not available in the environment.
   Windows GitHub Actions is the validation environment.
-- Latest complete Windows CI run `50809422857` passed format, Clippy, tests
-  (17 passed), `cargo audit`, `cargo deny check`, and the Windows release build.
+- Latest complete Windows CI run `50815561561` passed format, Clippy, tests
+  (25 passed), `cargo audit`, `cargo deny check`, and the Windows release build.
   `cargo audit` scanned 104 dependency crates without reported advisories.
   `cargo deny` passed advisory, ban, license, and source checks, with duplicate
   version warnings for `syn` and `windows-link`. The release executable
-  measured 1,374,208 bytes.
+  measured 1,382,400 bytes.
 - `cargo deny` reports two versions each of `syn` and `windows-link`; these are
   distinct transitive version requirements. The unpublished SonicYard package
   has no license expression and is excluded from dependency license checks.
@@ -72,17 +80,16 @@
 
 | State | RAM | CPU |
 |---|---:|---:|
-| No active playback | Not measured | Not measured |
-| TLS-enabled release after status and artwork upload, 30-second sample | 19.11 MiB working set | 0.0156 CPU-seconds; 0.0043% of 12 logical-processor capacity |
+| No active SMTC session, current release, 30 seconds after activity clear | 15.30 MiB working set | 0 CPU-seconds measured (below accounting resolution), 12 logical processors |
+| Earlier release after status and artwork upload, 30-second sample | 19.11 MiB working set | 0.0156 CPU-seconds; 0.0043% of 12 logical-processor capacity |
 
-The latest measurement was taken on the current Windows host after the app
-logged a successful Discord publish and image upload. The exact SMTC state
-(`Playing` versus `Paused`) was not captured concurrently. Discord IPC returned
-`READY` and accepted `SET_ACTIVITY`; this verifies the RPC exchange, not a
-visual screenshot of the Discord client. CPU percentage is normalized by the
-host's logical processor count. New pause/stop retention and tray changes have
-not yet been included in a release build or runtime measurement. The
-no-playback sample was not taken to avoid interrupting user playback.
+The no-session sample was taken on the current Windows host with the final
+release executable, after the stopped activity had cleared. The active-status
+sample predates this change and its exact SMTC state (`Playing` versus `Paused`)
+was not captured. CPU percentage is normalized by the host's logical processor
+count. The zero CPU delta is limited by the process accounting resolution, not
+proof that CPU use is mathematically zero. The current build's active-playback
+memory/CPU was not remeasured.
 
 ## Discord and link constraints
 
