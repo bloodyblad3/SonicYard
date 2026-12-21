@@ -281,10 +281,7 @@ mod tests {
         let with_button = activity_payload(&playback, true);
 
         assert!(without_button.get("buttons").is_none());
-        assert_eq!(
-            with_button["name"],
-            "Исполнитель — Название"
-        );
+        assert_eq!(with_button["name"], "Исполнитель — Название");
         assert_eq!(
             with_button["buttons"][0]["url"],
             "https://music.yandex.ru/search?text=%D0%98%D1%81%D0%BF%D0%BE%D0%BB%D0%BD%D0%B8%D1%82%D0%B5%D0%BB%D1%8C%20%D0%9D%D0%B0%D0%B7%D0%B2%D0%B0%D0%BD%D0%B8%D0%B5"

@@ -11,7 +11,7 @@ use tracing::{info, warn};
 use windows::{
     core::w,
     Win32::{
-        Foundation::{CloseHandle, GetLastError, HANDLE, ERROR_ALREADY_EXISTS},
+        Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE},
         System::Threading::{CreateMutexW, ReleaseMutex},
     },
 };
@@ -265,5 +265,4 @@ mod tests {
 
         assert_eq!(publisher.updates, vec![None]);
     }
-
 }
