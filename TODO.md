@@ -3,7 +3,7 @@
 ## Initialization
 - [x] Check SonicYard name in crates.io and GitHub.
 - [x] Initialize Git and add Rust/secret exclusions.
-- [ ] Create private GitHub repository and push the initial commit.
+- [x] Create private GitHub repository and push the initial commit.
 
 ## Research
 - [x] Verify Windows SMTC access and event availability.
