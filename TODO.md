@@ -2,7 +2,7 @@
 
 ## Critical
 
-- [ ] Replace the generic Windows application icon with the transparent
+- [x] Replace the generic Windows application icon with the transparent
   SonicYard icon, and use the white variant for the tray.
   Files: `build.rs`, `Cargo.toml`, `src/tray.rs`, `assets/`.
   Done when: the release executable embeds the multi-size icon and the tray
