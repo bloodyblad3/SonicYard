@@ -8,5 +8,5 @@ pub use smtc::SmtcSource;
 pub trait PlaybackSource {
     type Error;
 
-    fn current(&self) -> Result<Option<crate::domain::Playback>, Self::Error>;
+    fn current(&self, source_match: &str) -> Result<Option<crate::domain::Playback>, Self::Error>;
 }

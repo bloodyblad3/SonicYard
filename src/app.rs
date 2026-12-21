@@ -8,6 +8,13 @@ use std::{
 };
 
 use tracing::{info, warn};
+use windows::{
+    core::w,
+    Win32::{
+        Foundation::{CloseHandle, GetLastError, HANDLE, ERROR_ALREADY_EXISTS},
+        System::Threading::{CreateMutexW, ReleaseMutex},
+    },
+};
 
 use crate::{
     domain::{Playback, PlaybackState},
@@ -42,8 +49,10 @@ pub enum AppError {
     WorkerSpawn(#[from] std::io::Error),
     #[error("playback worker thread panicked")]
     WorkerPanicked,
+    #[error("could not create the single-instance lock: {0}")]
+    InstanceMutex(#[from] windows::core::Error),
     #[error(transparent)]
-    Tray(#[from] windows::core::Error),
+    Tray(windows::core::Error),
 }
 
 #[derive(Clone, Debug)]
@@ -88,17 +97,45 @@ impl Config {
 }
 
 pub fn run(config: Config) -> Result<(), AppError> {
+    let Some(_instance_guard) = InstanceGuard::acquire()? else {
+        info!("another SonicYard instance is already running");
+        return Ok(());
+    };
     let stopping = Arc::new(AtomicBool::new(false));
     let monitor_stopping = Arc::clone(&stopping);
     let worker = thread::Builder::new()
         .name("sonicyard-playback".to_owned())
         .spawn(move || monitor_loop(config, monitor_stopping))?;
 
-    let tray_result = crate::tray::run(Arc::clone(&stopping));
+    let tray_result = crate::tray::run(Arc::clone(&stopping)).map_err(AppError::Tray);
     stopping.store(true, Ordering::Release);
     worker.join().map_err(|_| AppError::WorkerPanicked)?;
     tray_result?;
     Ok(())
+}
+
+struct InstanceGuard(HANDLE);
+
+impl InstanceGuard {
+    fn acquire() -> Result<Option<Self>, windows::core::Error> {
+        let handle = unsafe { CreateMutexW(None, true, w!("Local\\SonicYard"))? };
+        if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+            unsafe {
+                let _ = CloseHandle(handle);
+            }
+            return Ok(None);
+        }
+        Ok(Some(Self(handle)))
+    }
+}
+
+impl Drop for InstanceGuard {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = ReleaseMutex(self.0);
+            let _ = CloseHandle(self.0);
+        }
+    }
 }
 
 fn monitor_loop(config: Config, stopping: Arc<AtomicBool>) {
@@ -108,13 +145,9 @@ fn monitor_loop(config: Config, stopping: Arc<AtomicBool>) {
     let mut last_attempt = None;
 
     while !stopping.load(Ordering::Acquire) {
-        let result = source.current();
+        let result = source.current(&config.source_match);
         match result {
             Ok(playback) => {
-                let playback = playback.filter(|item| {
-                    source_matches(&item.source_id, &config.source_match)
-                        && item.state != PlaybackState::Stopped
-                });
                 publish_if_changed(
                     &mut publisher,
                     playback.as_ref(),
@@ -164,12 +197,6 @@ fn publish_if_changed(
             *last_attempt = Some(Instant::now());
         }
     }
-}
-
-fn source_matches(source_id: &str, filter: &str) -> bool {
-    let source_id = source_id.to_lowercase();
-    let filter = filter.to_lowercase();
-    source_id.contains(&filter) || (filter == "yandex" && source_id.contains("яндекс"))
 }
 
 #[cfg(test)]
@@ -239,10 +266,4 @@ mod tests {
         assert_eq!(publisher.updates, vec![None]);
     }
 
-    #[test]
-    fn default_yandex_filter_matches_localized_windows_app_id() {
-        assert!(source_matches("Яндекс Музыка.exe", "yandex"));
-        assert!(source_matches("YandexMusic.exe", "yandex"));
-        assert!(!source_matches("chrome.exe", "yandex"));
-    }
 }

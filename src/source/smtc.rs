@@ -3,6 +3,7 @@ use std::time::Duration;
 use windows::{
     core::HSTRING,
     Media::Control::{
+        GlobalSystemMediaTransportControlsSession,
         GlobalSystemMediaTransportControlsSessionManager,
         GlobalSystemMediaTransportControlsSessionPlaybackStatus,
     },
@@ -42,37 +43,82 @@ impl Drop for MtaGuard {
 impl crate::source::PlaybackSource for SmtcSource {
     type Error = SmtcError;
 
-    fn current(&self) -> Result<Option<Playback>, Self::Error> {
+    fn current(&self, source_match: &str) -> Result<Option<Playback>, Self::Error> {
         let _apartment = MtaGuard::initialize()?;
         let manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()?.get()?;
-        if manager.GetSessions()?.Size()? == 0 {
+        let sessions = manager.GetSessions()?;
+        if sessions.Size()? == 0 {
             return Ok(None);
         }
-        let session = manager.GetCurrentSession()?;
+        let mut fallback = None;
+        if let Ok(session) = manager.GetCurrentSession() {
+            let source_id = session.SourceAppUserModelId()?.to_string_lossy();
+            if source_matches(&source_id, source_match) {
+                if let Some(playback) = read_session(&session, source_id)? {
+                    if playback.state == PlaybackState::Playing {
+                        return Ok(Some(playback));
+                    }
+                    fallback = Some(playback);
+                }
+            }
+        }
 
-        let properties = session.TryGetMediaPropertiesAsync()?.get()?;
-        let title = nonempty(properties.Title()?);
-        let artist = nonempty(properties.Artist()?);
-        let (Some(title), Some(artist)) = (title, artist) else {
-            return Ok(None);
-        };
+        for index in 0..sessions.Size()? {
+            let session = sessions.GetAt(index)?;
+            let source_id = session.SourceAppUserModelId()?.to_string_lossy();
+            if !source_matches(&source_id, source_match) {
+                continue;
+            }
+            if let Some(playback) = read_session(&session, source_id)? {
+                if playback.state == PlaybackState::Playing {
+                    return Ok(Some(playback));
+                }
+                if fallback.is_none() {
+                    fallback = Some(playback);
+                }
+            }
+        }
 
-        let timeline = session.GetTimelineProperties()?;
-        let duration = ticks_to_duration(timeline.EndTime()?.Duration);
-        let duration = (duration > Duration::ZERO).then_some(duration);
-
-        Ok(Some(Playback {
-            track: Track {
-                title,
-                artist,
-                cover_url: None,
-            },
-            state: playback_state(session.GetPlaybackInfo()?.PlaybackStatus()?),
-            position: ticks_to_duration(timeline.Position()?.Duration),
-            duration,
-            source_id: session.SourceAppUserModelId()?.to_string_lossy(),
-        }))
+        Ok(fallback)
     }
+}
+
+fn read_session(
+    session: &GlobalSystemMediaTransportControlsSession,
+    source_id: String,
+) -> Result<Option<Playback>, SmtcError> {
+    let properties = session.TryGetMediaPropertiesAsync()?.get()?;
+    let title = nonempty(properties.Title()?);
+    let artist = nonempty(properties.Artist()?);
+    let (Some(title), Some(artist)) = (title, artist) else {
+        return Ok(None);
+    };
+
+    let state = playback_state(session.GetPlaybackInfo()?.PlaybackStatus()?);
+    if state == PlaybackState::Stopped {
+        return Ok(None);
+    }
+    let timeline = session.GetTimelineProperties()?;
+    let duration = ticks_to_duration(timeline.EndTime()?.Duration);
+    let duration = (duration > Duration::ZERO).then_some(duration);
+
+    Ok(Some(Playback {
+        track: Track {
+            title,
+            artist,
+            cover_url: None,
+        },
+        state,
+        position: ticks_to_duration(timeline.Position()?.Duration),
+        duration,
+        source_id,
+    }))
+}
+
+fn source_matches(source_id: &str, filter: &str) -> bool {
+    let source_id = source_id.to_lowercase();
+    let filter = filter.to_lowercase();
+    source_id.contains(&filter) || (filter == "yandex" && source_id.contains("яндекс"))
 }
 
 fn nonempty(value: HSTRING) -> Option<String> {
@@ -95,5 +141,17 @@ fn playback_state(
         Status::Paused => PlaybackState::Paused,
         Status::Stopped => PlaybackState::Stopped,
         _ => PlaybackState::Unknown,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_yandex_filter_matches_localized_windows_app_id() {
+        assert!(source_matches("Яндекс Музыка.exe", "yandex"));
+        assert!(source_matches("YandexMusic.exe", "yandex"));
+        assert!(!source_matches("chrome.exe", "yandex"));
     }
 }
