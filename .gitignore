@@ -1,0 +1,16 @@
+/target/
+/.idea/
+/.vscode/
+/.fleet/
+*.swp
+*.swo
+*.local
+.env
+.env.*
+!.env.example
+config.local.toml
+secrets.toml
+*.pfx
+*.p12
+*.key
+
