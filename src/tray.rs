@@ -4,7 +4,7 @@ use std::sync::{
 };
 
 use windows::{
-    core::{w, Error, PCWSTR, Result},
+    core::{w, Error, Result, PCWSTR},
     Win32::{
         Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
         System::LibraryLoader::GetModuleHandleW,

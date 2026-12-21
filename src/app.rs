@@ -32,9 +32,7 @@ pub enum ConfigError {
          Browser sessions can be selected with --source-match."
     )]
     Help,
-    #[error(
-        "set SONICYARD_DISCORD_APP_ID or pass --discord-app-id from Discord Developer Portal"
-    )]
+    #[error("set SONICYARD_DISCORD_APP_ID or pass --discord-app-id from Discord Developer Portal")]
     MissingApplicationId,
 }
 
@@ -65,9 +63,8 @@ impl Config {
         while let Some(argument) = args.next() {
             match argument.as_str() {
                 "--discord-app-id" => {
-                    application_id = Some(
-                        args.next().ok_or(ConfigError::MissingApplicationIdValue)?,
-                    );
+                    application_id =
+                        Some(args.next().ok_or(ConfigError::MissingApplicationIdValue)?);
                 }
                 "--source-match" => {
                     source_match = args.next().ok_or(ConfigError::MissingSourceMatchValue)?;
