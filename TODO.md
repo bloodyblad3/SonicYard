@@ -90,3 +90,21 @@
   Yandex Music process or active SMTC session was available during this run.
 - [ ] Visually verify the paused activity in Discord, including the frozen
   timecode and absence of an application-runtime timer.
+
+## Fifth review: paused progress and Yandex-only metadata
+- [ ] Reproduce the supplied paused/playing layouts and confirm the exact
+  Rich Presence fields and timestamp behavior.
+- [ ] Keep the activity name, track title, artist, and cover unchanged during
+  pause; remove the pause glyph and preserve a frozen progress bar and timecode.
+- [ ] Clear Discord RPC immediately when playback is stopped or no eligible
+  media session exists; retain the activity only for an explicitly paused
+  track.
+- [ ] Prevent generic browser sessions such as YouTube from being selected;
+  verify the default filter and any browser-source limitations.
+- [ ] Ensure cover art remains tied to the selected Yandex track and cannot
+  leak from a different media session.
+- [ ] Add regression tests for paused timestamps, unchanged track text,
+  immediate clearing, source filtering, and cover identity.
+- [ ] Run formatting, Clippy, tests, audit, deny, and Windows release CI;
+  validate against live Discord and Yandex when available, then update README
+  and AUDIT with verified behavior and remaining limitations.
