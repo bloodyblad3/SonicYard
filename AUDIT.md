@@ -1,0 +1,71 @@
+# Audit
+
+## Architecture
+
+- Implemented layers: `domain`, `PlaybackSource`/Windows SMTC, Discord IPC
+  `PresencePublisher`, app coordinator and Win32 tray/message loop.
+- The domain has no platform, Discord or Yandex dependencies.
+- Polling is 1.5 seconds; Discord IPC is updated only when track identity or
+  play/pause state changes. No Yandex API or external image request is made.
+- SMTC's thumbnail is a stream, not a public URL. Per-track cover publication
+  is not implemented. Track IDs are also unavailable from the selected source.
+- Browser media identity is process-level; separate tabs cannot be reliably
+  identified. `--source-match` is an explicit user filter, not proof the tab is
+  Yandex Music.
+
+## Quality and supply chain
+
+- Local `cargo`, `rustc`, and `rustup` were not available in the environment.
+  Windows GitHub Actions validation is configured, but results are pending.
+- `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, and
+  `cargo test --all-targets`: not yet verified successfully.
+- `cargo audit` and `cargo deny`: not yet run.
+- Dependency versions and licenses are not audited until the lockfile and
+  checks are generated.
+- Release size has not been measured.
+
+## Runtime measurements
+
+| State | RAM | CPU |
+|---|---:|---:|
+| Idle | Not measured | Not measured |
+| Yandex playback | Not measured | Not measured |
+
+No measured performance claim is made. Runtime measurement requires a Windows
+host with Rust, Discord, and a Yandex Music SMTC session.
+
+## Discord and link constraints
+
+- The reviewed Discord RPC reference documents Windows IPC pipe naming, the
+  handshake and frame opcodes. It does not publish a stable URL-scheme allowlist
+  or activity-string length contract. The implementation uses one HTTPS button
+  and caps display strings (128 characters) and button text (32 characters).
+- Remote-image `mp:` handling is not documented as stable. A static Developer
+  Portal asset cannot provide arbitrary per-track artwork.
+- The share button opens a Yandex HTTPS search URL, not a track-ID URL. Discord
+  rejection causes a retry without the button; exact-track sharing is not
+  guaranteed.
+- The unofficial Yandex API client documents reverse-engineered, undocumented
+  endpoints and account-token use. This app deliberately avoids those endpoints
+  and their terms/compatibility risks.
+- [Yandex Music Terms of Use](https://yandex.ru/legal/music_termsofuse/) state
+  that the service and its materials are for personal, non-commercial use and
+  that the materials/database are protected. SonicYard does not download,
+  redistribute, or proxy Yandex artwork/audio; this is a technical audit, not a
+  legal opinion.
+- Discord's current RPC reference describes approved-tester restrictions and
+  AUTHORIZE/AUTHENTICATE commands. SonicYard currently sends the IPC handshake
+  and SET_ACTIVITY only; real-client authorization and tester eligibility have
+  not been verified and may block use.
+
+## Dependencies
+
+| Crate | Purpose | Alternative / reason |
+|---|---|---|
+| `windows` | SMTC and Win32 tray/message loop | Native Windows APIs; avoids a cross-platform GUI stack for this Windows-only target. |
+| `serde_json` | Encode and decode Discord IPC JSON frames | Discord RPC wire format uses JSON; no extra RPC framework. |
+| `tracing`, `tracing-subscriber` | Structured diagnostics and environment filter | Standard synchronous logging without a runtime. |
+| `thiserror` | Typed library errors | Avoids opaque strings at adapter boundaries. |
+| `anyhow` | Executable setup and startup errors | Kept outside library APIs. |
+
+Resolved versions, dependency graph size, and license scan remain pending CI.

@@ -12,11 +12,41 @@ use tracing::{info, warn};
 use crate::{
     domain::{Playback, PlaybackState},
     presence::{DiscordIpc, PresencePublisher},
-    source::SmtcSource,
+    source::{PlaybackSource, SmtcSource},
 };
 
 const SAMPLE_INTERVAL: Duration = Duration::from_millis(1_500);
 const RETRY_INTERVAL: Duration = Duration::from_secs(5);
+
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    #[error("--discord-app-id needs a value")]
+    MissingApplicationIdValue,
+    #[error("--source-match needs a value")]
+    MissingSourceMatchValue,
+    #[error("unknown argument: {0}")]
+    UnknownArgument(String),
+    #[error(
+        "usage: sonicyard --discord-app-id ID [--source-match TEXT] [--share-button]\n\
+         Alternatively set SONICYARD_DISCORD_APP_ID. \
+         Browser sessions can be selected with --source-match."
+    )]
+    Help,
+    #[error(
+        "set SONICYARD_DISCORD_APP_ID or pass --discord-app-id from Discord Developer Portal"
+    )]
+    MissingApplicationId,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum AppError {
+    #[error("could not start playback worker: {0}")]
+    WorkerSpawn(#[from] std::io::Error),
+    #[error("playback worker thread panicked")]
+    WorkerPanicked,
+    #[error(transparent)]
+    Tray(#[from] windows::core::Error),
+}
 
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -26,7 +56,7 @@ pub struct Config {
 }
 
 impl Config {
-    pub fn from_args(args: impl IntoIterator<Item = String>) -> anyhow::Result<Self> {
+    pub fn from_args(args: impl IntoIterator<Item = String>) -> Result<Self, ConfigError> {
         let mut application_id = std::env::var("SONICYARD_DISCORD_APP_ID").ok();
         let mut source_match = "yandex".to_owned();
         let mut share_button = false;
@@ -36,34 +66,21 @@ impl Config {
             match argument.as_str() {
                 "--discord-app-id" => {
                     application_id = Some(
-                        args.next()
-                            .ok_or_else(|| anyhow::anyhow!("--discord-app-id needs a value"))?,
+                        args.next().ok_or(ConfigError::MissingApplicationIdValue)?,
                     );
                 }
                 "--source-match" => {
-                    source_match = args
-                        .next()
-                        .ok_or_else(|| anyhow::anyhow!("--source-match needs a value"))?;
+                    source_match = args.next().ok_or(ConfigError::MissingSourceMatchValue)?;
                 }
                 "--share-button" => share_button = true,
-                "--help" | "-h" => {
-                    anyhow::bail!(
-                        "usage: sonicyard --discord-app-id ID [--source-match TEXT] [--share-button]\n\
-                         Alternatively set SONICYARD_DISCORD_APP_ID. \
-                         Browser sessions can be selected with --source-match."
-                    );
-                }
-                other => anyhow::bail!("unknown argument: {other}"),
+                "--help" | "-h" => return Err(ConfigError::Help),
+                other => return Err(ConfigError::UnknownArgument(other.to_owned())),
             }
         }
 
         let application_id = application_id
             .filter(|value| !value.trim().is_empty())
-            .ok_or_else(|| {
-                anyhow::anyhow!(
-                    "set SONICYARD_DISCORD_APP_ID or pass --discord-app-id from Discord Developer Portal"
-                )
-            })?;
+            .ok_or(ConfigError::MissingApplicationId)?;
 
         Ok(Self {
             application_id,
@@ -73,7 +90,7 @@ impl Config {
     }
 }
 
-pub fn run(config: Config) -> anyhow::Result<()> {
+pub fn run(config: Config) -> Result<(), AppError> {
     let stopping = Arc::new(AtomicBool::new(false));
     let monitor_stopping = Arc::clone(&stopping);
     let worker = thread::Builder::new()
@@ -82,9 +99,7 @@ pub fn run(config: Config) -> anyhow::Result<()> {
 
     let tray_result = crate::tray::run(Arc::clone(&stopping));
     stopping.store(true, Ordering::Release);
-    worker
-        .join()
-        .map_err(|_| anyhow::anyhow!("playback worker thread panicked"))?;
+    worker.join().map_err(|_| AppError::WorkerPanicked)?;
     tray_result?;
     Ok(())
 }

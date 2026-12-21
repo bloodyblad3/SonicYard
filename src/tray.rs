@@ -1,27 +1,27 @@
 use std::sync::{
-    Arc,
     atomic::{AtomicBool, Ordering},
+    Arc,
 };
 
 use windows::{
+    core::{w, Error, PCWSTR, Result},
     Win32::{
         Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             Shell::{
-                NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
-                Shell_NotifyIconW,
+                Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE,
+                NOTIFYICONDATAW,
             },
             WindowsAndMessaging::{
                 AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
-                DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW, LoadCursorW,
-                LoadIconW, MF_STRING, MSG, PostQuitMessage, RegisterClassW, SetForegroundWindow,
-                TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WNDCLASSW, WM_APP, WM_COMMAND,
-                WM_DESTROY, WM_RBUTTONUP, WINDOW_EX_STYLE, WINDOW_STYLE,
+                DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW, LoadCursorW, LoadIconW,
+                PostQuitMessage, RegisterClassW, SetForegroundWindow, TrackPopupMenu,
+                TranslateMessage, MF_STRING, MSG, TPM_RIGHTBUTTON, WINDOW_EX_STYLE, WINDOW_STYLE,
+                WM_APP, WM_COMMAND, WM_DESTROY, WM_RBUTTONUP, WNDCLASSW,
             },
         },
     },
-    core::{Error, PCWSTR, Result, w},
 };
 
 const TRAY_MESSAGE: u32 = WM_APP + 1;

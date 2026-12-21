@@ -19,8 +19,10 @@ pub enum SmtcError {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SmtcSource;
 
-impl SmtcSource {
-    pub fn current(&self) -> Result<Option<Playback>, SmtcError> {
+impl crate::source::PlaybackSource for SmtcSource {
+    type Error = SmtcError;
+
+    fn current(&self) -> Result<Option<Playback>, Self::Error> {
         let _apartment = windows::core::initialize_mta()?;
         let manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()?.get()?;
         let Some(session) = manager.GetCurrentSession()? else {
@@ -28,8 +30,8 @@ impl SmtcSource {
         };
 
         let properties = session.TryGetMediaPropertiesAsync()?.get()?;
-        let title = nonempty(properties.Title());
-        let artist = nonempty(properties.Artist());
+        let title = nonempty(properties.Title()?);
+        let artist = nonempty(properties.Artist()?);
         let (Some(title), Some(artist)) = (title, artist) else {
             return Ok(None);
         };

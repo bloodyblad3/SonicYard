@@ -70,11 +70,15 @@ impl DiscordIpc {
         })))
     }
 
-    fn set_activity(&mut self, playback: Option<&Playback>) -> Result<(), PresenceError> {
+    fn set_activity(
+        &mut self,
+        playback: Option<&Playback>,
+        share_button: bool,
+    ) -> Result<(), PresenceError> {
         if self.pipe.is_none() {
             self.pipe = Some(self.connect()?);
         }
-        let activity = playback.map(|item| activity_payload(item, self.share_button));
+        let activity = playback.map(|item| activity_payload(item, share_button));
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or(Duration::ZERO)
@@ -121,7 +125,17 @@ impl DiscordIpc {
 
 impl PresencePublisher for DiscordIpc {
     fn publish(&mut self, playback: Option<&Playback>) -> Result<(), PresenceError> {
-        self.set_activity(playback)
+        let share_button = self.share_button;
+        match self.set_activity(playback, share_button) {
+            Err(error) if share_button => {
+                tracing::warn!(
+                    %error,
+                    "Discord rejected activity with the optional share button; retrying without it"
+                );
+                self.set_activity(playback, false)
+            }
+            result => result,
+        }
     }
 }
 
@@ -237,7 +251,7 @@ mod tests {
         let (opcode, payload) = read_frame(&mut frame.as_slice()).expect("valid frame");
 
         assert_eq!(opcode, 1);
-        assert_eq!(payload["ok"], true);
+        assert!(payload["ok"].as_bool().expect("boolean field"));
     }
 
     #[test]
