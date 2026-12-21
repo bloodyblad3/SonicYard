@@ -49,6 +49,8 @@ pub enum ConfigError {
     Help,
     #[error("set SONICYARD_DISCORD_APP_ID or pass --discord-app-id from Discord Developer Portal")]
     MissingApplicationId,
+    #[error("Discord Application ID must contain only decimal digits")]
+    InvalidApplicationId,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -94,6 +96,9 @@ impl Config {
         let application_id = application_id
             .filter(|value| !value.trim().is_empty())
             .ok_or(ConfigError::MissingApplicationId)?;
+        if !application_id.chars().all(|character| character.is_ascii_digit()) {
+            return Err(ConfigError::InvalidApplicationId);
+        }
 
         Ok(Self {
             application_id,
@@ -381,6 +386,20 @@ mod tests {
 
         let args = ["--discord-app-id", "123", "--share-cover"].map(str::to_owned);
         assert!(Config::from_args(args).expect("configuration").share_cover);
+    }
+
+    #[test]
+    fn application_id_must_be_decimal() {
+        let args = ["--discord-app-id", "1574187356003635310"].map(str::to_owned);
+        assert!(Config::from_args(args).is_ok());
+
+        for invalid in ["12x", "12 3", "١٢٣"] {
+            let args = ["--discord-app-id", invalid].map(str::to_owned);
+            assert!(matches!(
+                Config::from_args(args),
+                Err(ConfigError::InvalidApplicationId)
+            ));
+        }
     }
 
     #[test]
