@@ -24,7 +24,7 @@ cargo build --release
 
 ## Discord Application ID
 
-Создайте приложение в [Discord Developer Portal](https://discord.com/developers/applications) и запустите SonicYard с его Application ID:
+Сборка по умолчанию использует Discord Application ID `1574187356003635310`. Чтобы переопределить его, передайте свой ID из [Discord Developer Portal](https://discord.com/developers/applications):
 
 ```powershell
 target/release/sonicyard.exe --discord-app-id 123456789012345678

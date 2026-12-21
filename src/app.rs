@@ -7,6 +7,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::{
+    cover::{CoverKey, CoverWorker, ImgDbUploader},
+    domain::{Playback, PlaybackState},
+    presence::{DiscordIpc, PresencePublisher},
+    source::{PlaybackSource, SmtcArtworkSource, SmtcSource},
+};
 use tracing::{debug, info, warn};
 use windows::{
     core::w,
@@ -16,12 +22,7 @@ use windows::{
     },
 };
 
-use crate::{
-    cover::{CoverKey, CoverWorker, ImgDbUploader},
-    domain::{Playback, PlaybackState},
-    presence::{DiscordIpc, PresencePublisher},
-    source::{PlaybackSource, SmtcArtworkSource, SmtcSource},
-};
+const DEFAULT_APPLICATION_ID: &str = "1574187356003635310";
 
 const SAMPLE_INTERVAL: Duration = Duration::from_secs(1);
 const RETRY_INTERVAL: Duration = Duration::from_secs(5);
@@ -74,7 +75,10 @@ pub struct Config {
 
 impl Config {
     pub fn from_args(args: impl IntoIterator<Item = String>) -> Result<Self, ConfigError> {
-        let mut application_id = std::env::var("SONICYARD_DISCORD_APP_ID").ok();
+        let mut application_id = Some(
+            std::env::var("SONICYARD_DISCORD_APP_ID")
+                .unwrap_or_else(|_| DEFAULT_APPLICATION_ID.to_owned()),
+        );
         let mut share_button = true;
         let mut share_cover = false;
         let mut args = args.into_iter();
