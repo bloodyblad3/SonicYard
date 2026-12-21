@@ -321,7 +321,7 @@ mod tests {
     }
 
     #[test]
-    fn caches_the_last_result_for_a_track() {
+    fn caches_the_same_track_and_reloads_when_track_changes() {
         let uploads = Arc::new(AtomicUsize::new(0));
         let worker = CoverWorker::new(FakeSource, FakeUploader(Arc::clone(&uploads)))
             .expect("worker thread should start");
@@ -343,5 +343,13 @@ mod tests {
             .expect("cached result");
 
         assert_eq!(uploads.load(Ordering::SeqCst), 1);
+
+        assert!(worker.request(CoverKey::new("YandexMusic", "Artist", "Next Track")));
+        worker
+            .results
+            .recv_timeout(Duration::from_secs(2))
+            .expect("new track result");
+
+        assert_eq!(uploads.load(Ordering::SeqCst), 2);
     }
 }

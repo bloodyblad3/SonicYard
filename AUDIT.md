@@ -5,10 +5,11 @@
 - Implemented layers: `domain`, `PlaybackSource`/Windows SMTC, Discord IPC
   `PresencePublisher`, app coordinator and Win32 tray/message loop.
 - The domain has no platform, Discord or Yandex dependencies.
-- Polling is 1.5 seconds; Discord IPC is updated only when track identity,
+- Polling is one second; Discord IPC is updated only when track identity,
   play/pause state, or cover URL changes. The first state, including no
-  playback, is published once. The default configuration makes no remote
-  requests. With `--share-cover`, one bounded upload is made per current track.
+  playback, is published once. While paused, timestamps are refreshed once per
+  second. The default configuration makes no remote requests. With
+  `--share-cover`, one bounded upload is made per current track.
 - Runtime testing found the SMTC app identity `Яндекс Музыка.exe`; the previous
   English-only `yandex` filter excluded it. The default matcher recognizes the
   Russian alias. The adapter checks the current session first and then scans
@@ -21,9 +22,11 @@
 - A named Windows mutex now prevents multiple SonicYard tray processes.
   Launching a second copy during runtime testing exited successfully without
   creating a second process.
-- Discord displays a runtime when the activity has no usable timestamps. Paused
-  updates now keep `start` and `end` timestamps, rebased to the frozen SMTC
-  position once per one-second sample. The activity `name`, `details`, and
+- Discord displays a runtime when the activity has no usable timestamps. The
+  first position sampled in Paused state is now cached per track and held until
+  resume, track change, or session loss. Paused updates keep `start` and `end`
+  timestamps, rebased to that cached position once per one-second sample. The
+  activity `name`, `details`, and
   `state` are identical across Playing and Paused; no pause glyph or timecode
   is appended to the text. Discord has no pause field in the RPC activity
   timestamps, so periodic local IPC updates are used to keep the progress bar

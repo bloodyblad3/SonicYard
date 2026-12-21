@@ -92,19 +92,19 @@
   timecode and absence of an application-runtime timer.
 
 ## Fifth review: paused progress and Yandex-only metadata
-- [ ] Reproduce the supplied paused/playing layouts and confirm the exact
-  Rich Presence fields and timestamp behavior.
-- [ ] Keep the activity name, track title, artist, and cover unchanged during
-  pause; remove the pause glyph and preserve a frozen progress bar and timecode.
-- [ ] Clear Discord RPC immediately when playback is stopped or no eligible
-  media session exists; retain the activity only for an explicitly paused
-  track.
-- [ ] Prevent generic browser sessions such as YouTube from being selected;
-  verify the default filter and any browser-source limitations.
-- [ ] Ensure cover art remains tied to the selected Yandex track and cannot
-  leak from a different media session.
-- [ ] Add regression tests for paused timestamps, unchanged track text,
-  immediate clearing, source filtering, and cover identity.
-- [ ] Run formatting, Clippy, tests, audit, deny, and Windows release CI;
-  validate against live Discord and Yandex when available, then update README
-  and AUDIT with verified behavior and remaining limitations.
+- [x] Reproduce the supplied paused layout in Discord and verify the activity
+  text, cover and lack of an application-runtime line. The first live capture
+  exposed a timestamp that drifted while paused.
+- [x] Cache the first paused position per track and hold it until playback
+  resumes, the track changes, or the SMTC session disappears.
+- [x] Keep the activity name, title, artist and cover unchanged during pause;
+  remove the pause glyph and refresh timestamps from the cached position.
+- [x] Clear Discord RPC on stopped, unknown, or missing sessions; only an
+  explicitly paused track remains eligible.
+- [x] Reject generic browser SMTC sessions to prevent YouTube metadata from
+  being selected; document the browser-tab limitation.
+- [x] Add focused tests for frozen position, reset conditions, timestamp
+  refresh, immediate clear, source filtering and cover-cache track changes.
+- [ ] Run formatting, Clippy, tests, audit, deny and Windows release CI; install
+  that build and verify the frozen timecode, cover retention, resume and clear
+  behavior against live Discord/Yandex, then record results in README and AUDIT.

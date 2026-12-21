@@ -168,6 +168,7 @@ fn monitor_loop(config: Config, stopping: Arc<AtomicBool>, cover_worker: Option<
     let mut last_key = None;
     let mut last_attempt = None;
     let mut last_published_at = None;
+    let mut paused_position = PausedPosition::default();
     let mut cover_key = None;
     let mut cover_url = None;
     let mut cover_requested = false;
@@ -180,7 +181,7 @@ fn monitor_loop(config: Config, stopping: Arc<AtomicBool>, cover_worker: Option<
                 None
             }
         };
-        let mut playback = eligible_playback(observed);
+        let mut playback = paused_position.update(observed);
 
         if let Some(worker) = &cover_worker {
             let current_key = playback
@@ -229,8 +230,46 @@ fn monitor_loop(config: Config, stopping: Arc<AtomicBool>, cover_worker: Option<
     }
 }
 
-fn eligible_playback(playback: Option<Playback>) -> Option<Playback> {
-    playback.filter(|item| matches!(item.state, PlaybackState::Playing | PlaybackState::Paused))
+#[derive(Default)]
+struct PausedPosition {
+    track: Option<(String, String, String)>,
+    position: Option<Duration>,
+}
+
+impl PausedPosition {
+    fn update(&mut self, playback: Option<Playback>) -> Option<Playback> {
+        let Some(mut playback) = playback else {
+            self.track = None;
+            self.position = None;
+            return None;
+        };
+        let identity = (
+            playback.source_id.clone(),
+            playback.track.artist.clone(),
+            playback.track.title.clone(),
+        );
+
+        match playback.state {
+            PlaybackState::Playing => {
+                self.track = Some(identity);
+                self.position = None;
+                Some(playback)
+            }
+            PlaybackState::Paused => {
+                if self.track.as_ref() != Some(&identity) || self.position.is_none() {
+                    self.position = Some(playback.position);
+                }
+                self.track = Some(identity);
+                playback.position = self.position.unwrap_or(playback.position);
+                Some(playback)
+            }
+            PlaybackState::Stopped | PlaybackState::Unknown => {
+                self.track = None;
+                self.position = None;
+                None
+            }
+        }
+    }
 }
 
 fn publish_if_changed(
@@ -400,7 +439,48 @@ mod tests {
     }
 
     #[test]
-    fn only_playing_and_paused_sessions_are_publishable() {
+    fn pause_position_is_frozen_until_resume_or_track_change() {
+        let mut tracker = PausedPosition::default();
+        let mut playing = playback();
+
+        assert_eq!(
+            tracker.update(Some(playing.clone())).map(|item| item.position),
+            Some(Duration::from_secs(5))
+        );
+        playing.state = PlaybackState::Paused;
+        playing.position = Duration::from_secs(6);
+        assert_eq!(
+            tracker.update(Some(playing.clone())).map(|item| item.position),
+            Some(Duration::from_secs(6))
+        );
+        playing.position = Duration::from_secs(10);
+        assert_eq!(
+            tracker.update(Some(playing.clone())).map(|item| item.position),
+            Some(Duration::from_secs(6))
+        );
+        playing.state = PlaybackState::Playing;
+        playing.position = Duration::from_secs(12);
+        assert_eq!(
+            tracker.update(Some(playing.clone())).map(|item| item.position),
+            Some(Duration::from_secs(12))
+        );
+        playing.state = PlaybackState::Paused;
+        playing.position = Duration::from_secs(13);
+        assert_eq!(
+            tracker.update(Some(playing.clone())).map(|item| item.position),
+            Some(Duration::from_secs(13))
+        );
+        playing.track.title = "Next song".to_owned();
+        playing.position = Duration::from_secs(2);
+        assert_eq!(
+            tracker.update(Some(playing)).map(|item| item.position),
+            Some(Duration::from_secs(2))
+        );
+    }
+
+    #[test]
+    fn stopped_unknown_and_missing_sessions_clear_the_pause_snapshot() {
+        let mut tracker = PausedPosition::default();
         let mut stopped = playback();
         stopped.state = PlaybackState::Stopped;
         let mut unknown = playback();
@@ -408,12 +488,13 @@ mod tests {
         let mut paused = playback();
         paused.state = PlaybackState::Paused;
 
-        assert!(eligible_playback(Some(stopped)).is_none());
-        assert!(eligible_playback(Some(unknown)).is_none());
         assert_eq!(
-            eligible_playback(Some(paused)).map(|item| item.state),
+            tracker.update(Some(paused.clone())).map(|item| item.state),
             Some(PlaybackState::Paused)
         );
+        assert!(tracker.update(Some(stopped)).is_none());
+        assert!(tracker.update(Some(unknown)).is_none());
+        assert!(tracker.update(None).is_none());
     }
 
     #[test]
@@ -428,7 +509,7 @@ mod tests {
 
         publish_if_changed(
             &mut publisher,
-            eligible_playback(Some(paused)).as_ref(),
+            Some(&paused),
             &mut last_key,
             &mut last_attempt,
             &mut last_published_at,
@@ -436,7 +517,7 @@ mod tests {
         );
         publish_if_changed(
             &mut publisher,
-            eligible_playback(None).as_ref(),
+            None,
             &mut last_key,
             &mut last_attempt,
             &mut last_published_at,

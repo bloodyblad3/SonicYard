@@ -25,12 +25,13 @@ SMTC exposes current media properties, playback state and timeline information.
 Its manager also exposes session-change events, but enumerating matching
 sessions every second keeps this first adapter synchronous and small. Discord
 IPC is local named-pipe I/O, not network polling. Keep the pipe open for the
-lifetime of the app and publish on track, state, or cover changes. While paused,
-re-send timestamps once per sample, rebased to the last SMTC position, so
-Discord keeps rendering a progress bar without advancing the paused position.
-Track name, title, and artist remain unchanged during pause. A stopped track or
-missing eligible session clears the activity immediately. A tray menu exposes
-the repository link and Exit.
+lifetime of the app and publish on track, state, or cover changes. On the first
+paused sample, cache that track's position and keep it fixed until playback
+resumes, the track changes, or the session disappears. Re-send timestamps once
+per second, rebased to that cached position, so Discord keeps rendering a
+stationary progress bar. Track name, title, and artist remain unchanged during
+pause. A stopped track or missing eligible session clears the activity
+immediately. A tray menu exposes the repository link and Exit.
 
 The adapter checks Windows' current session first, then scans other SMTC
 sessions whose app identity contains both `yandex`/`яндекс` and
