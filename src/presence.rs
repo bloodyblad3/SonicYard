@@ -107,6 +107,16 @@ impl DiscordIpc {
                         "expected an RPC response frame".to_owned(),
                     ));
                 }
+                if !matches_rpc_response(&response, &nonce) {
+                    tracing::debug!(
+                        expected_nonce = %nonce,
+                        response_nonce = ?response.get("nonce"),
+                        response_command = ?response.get("cmd"),
+                        response_event = ?response.get("evt"),
+                        "ignoring unrelated Discord RPC frame"
+                    );
+                    continue;
+                }
                 if response.get("evt").and_then(Value::as_str) == Some("ERROR") {
                     let message = response
                         .pointer("/data/message")
@@ -150,6 +160,10 @@ impl PresencePublisher for DiscordIpc {
             }
         }
     }
+}
+
+fn matches_rpc_response(response: &Value, nonce: &str) -> bool {
+    response.get("nonce").and_then(Value::as_str) == Some(nonce)
 }
 
 fn activity_payload(playback: &Playback, share_button: bool, include_cover: bool) -> Value {
@@ -453,6 +467,22 @@ mod tests {
 
         assert_eq!(start, 9_917_000);
         assert_eq!(end - start, 3_665_000);
+    }
+
+    #[test]
+    fn rpc_response_must_match_the_request_nonce() {
+        assert!(matches_rpc_response(
+            &json!({"cmd": "SET_ACTIVITY", "nonce": "123"}),
+            "123"
+        ));
+        assert!(!matches_rpc_response(
+            &json!({"cmd": "SET_ACTIVITY", "nonce": "123"}),
+            "456"
+        ));
+        assert!(!matches_rpc_response(
+            &json!({"cmd": "DISPATCH", "evt": "READY"}),
+            "123"
+        ));
     }
 
     #[test]
