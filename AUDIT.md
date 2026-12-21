@@ -23,24 +23,24 @@
   creating a second process.
 - Discord omits live timestamps for paused activities, which caused the
   progress display to disappear. Paused and stopped activities now include a
-  static `position / duration` in the state text, while only Playing carries
+  explicit null `timestamps` to clear any previously active timer and use a
+  static `position / duration` with a pause/stop glyph. Only Playing carries
   advancing timestamps. The last track is retained for 60 seconds after SMTC
   reports Stopped or the session disappears; repeated stale Stopped samples
   cannot restart the timer or republish an expired activity. Resume clears the
-  retention timer. On the live Yandex SMTC session, pause and resume commands
-  succeeded and SonicYard published each transition. Stop closed the SMTC
-  session; SonicYard cleared the Discord activity after 60 seconds and did not
-  republish it during the following 5 seconds. The client window stayed open,
-  but the closed SMTC session could not be resumed automatically after this
-  destructive stop test. Regression tests cover pause, resume, stop, expiry
-  and stopped-session position stability.
+  retention timer. The previous build sent no timestamps for pause; the user
+  still saw an application runtime, so the new explicit-null behavior needs
+  live Discord-client verification.
+- The running instance that lost its cover had been started without
+  `--share-cover`. That flag is required by design because cover bytes are sent
+  to the external public image host `imgdb.io`; without it, no uploader worker
+  starts and Discord receives no cover URL. The live Yandex/Discord test with
+  the corrected launch flag is pending.
 - The Yandex HTTPS search button is enabled by default and can be disabled with
   `--no-share-button`. Discord rejection still retries without the button.
-  The live Discord IPC accepted the activity with the button and emitted no
-  fallback warning. The tray context menu now has a GitHub item that invokes
-  `ShellExecuteW` for the source repository; its command handler was exercised
-  without a shell-launch error. Client-side visual rendering and navigation were
-  not independently observed.
+  The tray context menu now has a GitHub item that invokes `ShellExecuteW` for
+  the source repository. Client-side visual rendering and navigation were not
+  independently observed.
 - Per-track cover publication is opt-in via `--share-cover`. The source worker
   reads a thumbnail only for the exact current source/title/artist match; the
   uploader accepts JPEG/PNG/GIF/WebP headers up to 8 MiB and uses a bounded

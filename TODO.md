@@ -74,3 +74,15 @@
 - [x] Add a tray-menu GitHub item that opens the SonicYard source repository.
 - [x] Add focused regression tests, run Windows CI, verify runtime transitions,
   update README and AUDIT, and measure final release size.
+
+## Fourth review: paused timestamp and missing artwork
+- [ ] Reproduce the app-runtime timestamp after pausing and verify Discord's
+  handling of an explicit null `timestamps` value.
+- [ ] Replace the textual pause label with a pause glyph while keeping the
+  frozen position and duration visible.
+- [ ] Restore cover uploads for the running instance with `--share-cover`;
+  verify the uploaded cover remains attached across pause/resume.
+- [ ] Add regression tests for paused/stopped timestamp clearing and pause-glyph
+  formatting.
+- [ ] Run Windows CI, test against live Yandex/Discord, update audit and
+  README, and deploy the validated binary with cover sharing enabled.
