@@ -60,3 +60,16 @@
   audit, deny, and release build.
 - [ ] Visually confirm the activity name in the Discord client. Discord accepted
   the RPC update, but the activity text was not exposed by the UI text query.
+
+## Third review: pause, stop, sharing and tray
+- [ ] Reproduce SMTC `Playing`, `Paused`, `Stopped`, and missing-session
+  transitions; identify why Discord falls back to app runtime on pause.
+- [ ] Keep paused position visible without letting the timestamp continue
+  counting; preserve the active Rich Presence while playback is paused.
+- [ ] Retain the last track and timecode for 60 seconds after SMTC stops or
+  disappears, then clear the Discord activity once.
+- [ ] Repair the optional “Слушать вместе” button and verify its HTTPS target
+  and Discord acceptance.
+- [ ] Add a tray-menu GitHub item that opens the SonicYard source repository.
+- [ ] Add focused regression tests, run Windows CI, verify runtime transitions,
+  update README and AUDIT, and measure final release size.

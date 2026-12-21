@@ -25,15 +25,19 @@ SMTC exposes current media properties, playback state and timeline information.
 Its manager also exposes session-change events, but enumerating matching
 sessions every 1.5 seconds keeps this first adapter synchronous and small.
 Discord IPC is local named-pipe I/O, not network polling. Keep the pipe open
-for the lifetime of the app and publish only when the track, play/pause state,
-or available cover URL changes; Discord timestamps render progress without
-periodic updates.
+for the lifetime of the app and publish only when track identity, playback
+state, paused/stopped position, or available cover URL changes. Playing
+timestamps render progress without periodic updates. Paused and stopped states
+show a static timecode; the last stopped track is retained for 60 seconds
+before the activity is cleared. A tray menu exposes the repository link and
+Exit.
 
 The adapter checks Windows' current session first, then scans the other SMTC
-sessions for the configured source. A matching Playing session takes priority
-over paused sessions. By default the source filter looks for `yandex` and its
-Russian alias `яндекс` in the app identity; this covers localized IDs such as
-`Яндекс Музыка.exe`. `--source-match` can select a browser process, but
+sessions for the configured source. Matching sessions are ranked Playing,
+Paused, Unknown, then Stopped so an idle session cannot mask an active one.
+By default the source filter looks for `yandex` and its Russian alias `яндекс`
+in the app identity; this covers localized IDs such as `Яндекс Музыка.exe`.
+`--source-match` can select a browser process, but
 browser-hosted Yandex Music cannot reliably be distinguished from other media
 tabs. A Windows named mutex prevents a second SonicYard tray instance.
 SMTC's thumbnail is a stream, not a public image URL or track ID; the current
@@ -52,7 +56,8 @@ original image bytes are not re-encoded, so embedded metadata is not stripped.
   exposes media metadata and timeline. Linux/MPRIS is out of scope for this
   Windows-first implementation.
 - Discord Rich Presence uses its documented local IPC pipe rather than the
-  deprecated localhost WebSocket or a third-party SDK.   Discord still needs to be running, and an Application ID is required.
+  deprecated localhost WebSocket or a third-party SDK. Discord still needs to
+  be running, and an Application ID is required.
 - The activity name is set to `artist — track`; title and artist are also
   supplied in the separate `details` and `state` fields. Runtime testing
   confirmed Discord accepted the activity payload and uploaded cover URL;
@@ -60,10 +65,11 @@ original image bytes are not re-encoded, so embedded metadata is not stripped.
 - Per-track artwork is opt-in. A synchronous `ureq` client using Windows'
   native TLS runs only in the dedicated artwork thread; no image library or
   async runtime is added. Only `imgdb.io` is used to limit external recipients.
-- SMTC does not expose a Yandex track ID or artwork URL. The optional
+- SMTC does not expose a Yandex track ID or artwork URL. The enabled-by-default
   button opens a Yandex Music search URL made from artist and title; it cannot
-  guarantee an exact track match. It is HTTPS, not localhost or a custom
-  scheme. If Discord rejects the optional button or cover, retry the status
+  guarantee an exact track match. `--no-share-button` disables it. It is HTTPS,
+  not localhost or a custom scheme. If Discord rejects the optional button or
+  cover, retry the status
   without that feature. There is no confirmed Rich Presence URL scheme allowlist
   or documented string-size contract in the reviewed RPC reference; payload
   strings are conservatively limited in code.

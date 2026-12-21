@@ -69,15 +69,14 @@ impl crate::source::PlaybackSource for SmtcSource {
         if sessions.Size()? == 0 {
             return Ok(None);
         }
-        let mut fallback = None;
+        let mut preferred = None;
         if let Ok(session) = manager.GetCurrentSession() {
             let source_id = session.SourceAppUserModelId()?.to_string_lossy();
             if source_matches(&source_id, source_match) {
                 if let Some(playback) = read_session(&session, source_id)? {
-                    if playback.state == PlaybackState::Playing {
-                        return Ok(Some(playback));
+                    if prefer_playback(&mut preferred, playback) {
+                        return Ok(preferred);
                     }
-                    fallback = Some(playback);
                 }
             }
         }
@@ -89,16 +88,13 @@ impl crate::source::PlaybackSource for SmtcSource {
                 continue;
             }
             if let Some(playback) = read_session(&session, source_id)? {
-                if playback.state == PlaybackState::Playing {
-                    return Ok(Some(playback));
-                }
-                if fallback.is_none() {
-                    fallback = Some(playback);
+                if prefer_playback(&mut preferred, playback) {
+                    return Ok(preferred);
                 }
             }
         }
 
-        Ok(fallback)
+        Ok(preferred)
     }
 }
 
@@ -158,9 +154,6 @@ fn read_session(
     };
 
     let state = playback_state(session.GetPlaybackInfo()?.PlaybackStatus()?);
-    if state == PlaybackState::Stopped {
-        return Ok(None);
-    }
     let timeline = session.GetTimelineProperties()?;
     let duration = ticks_to_duration(timeline.EndTime()?.Duration);
     let duration = (duration > Duration::ZERO).then_some(duration);
@@ -182,6 +175,32 @@ fn source_matches(source_id: &str, filter: &str) -> bool {
     let source_id = source_id.to_lowercase();
     let filter = filter.to_lowercase();
     source_id.contains(&filter) || (filter == "yandex" && source_id.contains("яндекс"))
+}
+
+fn prefer_playback(preferred: &mut Option<Playback>, candidate: Playback) -> bool {
+    if candidate.state == PlaybackState::Playing {
+        *preferred = Some(candidate);
+        return true;
+    }
+
+    let candidate_priority = state_priority(candidate.state);
+    let preferred_priority = preferred
+        .as_ref()
+        .map(|playback| state_priority(playback.state))
+        .unwrap_or(0);
+    if candidate_priority > preferred_priority {
+        *preferred = Some(candidate);
+    }
+    false
+}
+
+fn state_priority(state: PlaybackState) -> u8 {
+    match state {
+        PlaybackState::Playing => 4,
+        PlaybackState::Paused => 3,
+        PlaybackState::Unknown => 2,
+        PlaybackState::Stopped => 1,
+    }
 }
 
 fn nonempty(value: HSTRING) -> Option<String> {
@@ -216,5 +235,45 @@ mod tests {
         assert!(source_matches("Яндекс Музыка.exe", "yandex"));
         assert!(source_matches("YandexMusic.exe", "yandex"));
         assert!(!source_matches("chrome.exe", "yandex"));
+    }
+
+    #[test]
+    fn playback_selection_prefers_playing_then_paused_over_stopped() {
+        let mut preferred = None;
+
+        assert!(!prefer_playback(
+            &mut preferred,
+            playback(PlaybackState::Stopped)
+        ));
+        assert!(!prefer_playback(
+            &mut preferred,
+            playback(PlaybackState::Paused)
+        ));
+        assert_eq!(
+            preferred.as_ref().map(|item| item.state),
+            Some(PlaybackState::Paused)
+        );
+        assert!(prefer_playback(
+            &mut preferred,
+            playback(PlaybackState::Playing)
+        ));
+        assert_eq!(
+            preferred.as_ref().map(|item| item.state),
+            Some(PlaybackState::Playing)
+        );
+    }
+
+    fn playback(state: PlaybackState) -> Playback {
+        Playback {
+            track: Track {
+                title: "Track".to_owned(),
+                artist: "Artist".to_owned(),
+                cover_url: None,
+            },
+            state,
+            position: Duration::from_secs(30),
+            duration: Some(Duration::from_secs(90)),
+            source_id: "YandexMusic".to_owned(),
+        }
     }
 }

@@ -153,6 +153,20 @@ impl PresencePublisher for DiscordIpc {
 }
 
 fn activity_payload(playback: &Playback, share_button: bool, include_cover: bool) -> Value {
+    let artist_state = match playback.state {
+        PlaybackState::Playing => truncate(&playback.track.artist, MAX_TEXT_CHARS),
+        PlaybackState::Paused => {
+            state_with_timecode(&playback.track.artist, Some("Пауза"), playback_timecode(playback))
+        }
+        PlaybackState::Stopped => state_with_timecode(
+            &playback.track.artist,
+            Some("Остановлено"),
+            playback_timecode(playback),
+        ),
+        PlaybackState::Unknown => {
+            state_with_timecode(&playback.track.artist, None, playback_timecode(playback))
+        }
+    };
     let mut activity = json!({
         "type": 2,
         "name": truncate(
@@ -160,7 +174,7 @@ fn activity_payload(playback: &Playback, share_button: bool, include_cover: bool
             MAX_TEXT_CHARS
         ),
         "details": truncate(&playback.track.title, MAX_TEXT_CHARS),
-        "state": truncate(&playback.track.artist, MAX_TEXT_CHARS)
+        "state": artist_state
     });
 
     if let Some(cover_url) = playback.track.cover_url.as_ref().filter(|_| include_cover) {
@@ -190,6 +204,15 @@ fn activity_payload(playback: &Playback, share_button: bool, include_cover: bool
     }
 
     activity
+}
+
+fn state_with_timecode(artist: &str, label: Option<&str>, timecode: String) -> String {
+    let suffix = match label {
+        Some(label) => format!(" · {label} · {timecode}"),
+        None => format!(" · {timecode}"),
+    };
+    let artist_length = MAX_TEXT_CHARS.saturating_sub(suffix.chars().count());
+    format!("{}{}", truncate(artist, artist_length), suffix)
 }
 
 fn write_frame<W: Write>(writer: &mut W, opcode: u32, payload: &[u8]) -> io::Result<()> {
@@ -225,6 +248,26 @@ fn read_frame<R: Read>(reader: &mut R) -> Result<(u32, Value), PresenceError> {
 
 fn truncate(value: &str, max_chars: usize) -> String {
     value.chars().take(max_chars).collect()
+}
+
+fn playback_timecode(playback: &Playback) -> String {
+    let position = format_duration(playback.position);
+    match playback.duration {
+        Some(duration) => format!("{position} / {}", format_duration(duration)),
+        None => position,
+    }
+}
+
+fn format_duration(duration: Duration) -> String {
+    let total_seconds = duration.as_secs();
+    let hours = total_seconds / 3_600;
+    let minutes = (total_seconds / 60) % 60;
+    let seconds = total_seconds % 60;
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes}:{seconds:02}")
+    }
 }
 
 fn yandex_search_url(query: &str) -> String {
@@ -364,5 +407,64 @@ mod tests {
         assert_eq!(activity["name"], "Исполнитель — Название");
         assert!(activity.get("assets").is_none());
         assert!(activity.get("buttons").is_some());
+    }
+
+    #[test]
+    fn paused_activity_keeps_a_static_timecode_without_running_timestamps() {
+        let mut playback = Playback {
+            track: crate::domain::Track {
+                title: "Название".to_owned(),
+                artist: "Исполнитель".to_owned(),
+                cover_url: None,
+            },
+            state: PlaybackState::Paused,
+            position: Duration::from_secs(83),
+            duration: Some(Duration::from_secs(3_665)),
+            source_id: "YandexMusic".to_owned(),
+        };
+        let paused = activity_payload(&playback, false, false);
+
+        assert_eq!(paused["details"], "Название");
+        assert_eq!(
+            paused["state"],
+            "Исполнитель · Пауза · 1:23 / 1:01:05"
+        );
+        assert!(paused.get("timestamps").is_none());
+
+        playback.state = PlaybackState::Stopped;
+        let stopped = activity_payload(&playback, false, false);
+        assert_eq!(
+            stopped["state"],
+            "Исполнитель · Остановлено · 1:23 / 1:01:05"
+        );
+    }
+
+    #[test]
+    fn static_timecode_is_not_truncated_by_a_long_artist_name() {
+        let mut playback = Playback {
+            track: crate::domain::Track {
+                title: "Название".to_owned(),
+                artist: "И".repeat(MAX_TEXT_CHARS + 10),
+                cover_url: None,
+            },
+            state: PlaybackState::Paused,
+            position: Duration::from_secs(83),
+            duration: Some(Duration::from_secs(3_665)),
+            source_id: "YandexMusic".to_owned(),
+        };
+
+        let paused = activity_payload(&playback, false, false);
+        assert_eq!(
+            paused["state"].as_str().expect("state").chars().count(),
+            MAX_TEXT_CHARS
+        );
+        assert!(paused["state"].as_str().expect("state").ends_with("1:23 / 1:01:05"));
+
+        playback.state = PlaybackState::Stopped;
+        let stopped = activity_payload(&playback, false, false);
+        assert!(stopped["state"]
+            .as_str()
+            .expect("state")
+            .ends_with("1:23 / 1:01:05"));
     }
 }

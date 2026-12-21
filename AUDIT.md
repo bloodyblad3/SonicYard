@@ -11,8 +11,9 @@
   requests. With `--share-cover`, one bounded upload is made per current track.
 - Runtime testing found the SMTC app identity `Яндекс Музыка.exe`; the previous
   English-only `yandex` filter excluded it. The default matcher recognizes the
-  Russian alias. The updated adapter checks the current session first and then
-  scans other SMTC sessions, preferring a matching Playing session.
+  Russian alias. The adapter checks the current session first and then scans
+  other SMTC sessions, ranking matching sessions Playing, Paused, Unknown, then
+  Stopped so an idle session does not mask an active one.
 - The Discord activity name is now `artist — track`; the title and artist
   remain in the `details` and `state` fields. Runtime testing confirmed that
   Discord accepted the activity payload and uploaded cover URL; visual
@@ -20,6 +21,18 @@
 - A named Windows mutex now prevents multiple SonicYard tray processes.
   Launching a second copy during runtime testing exited successfully without
   creating a second process.
+- Discord omits live timestamps for paused activities, which caused the
+  progress display to disappear. Paused and stopped activities now include a
+  static `position / duration` in the state text, while only Playing carries
+  advancing timestamps. The last track is retained for 60 seconds after SMTC
+  reports Stopped or the session disappears; repeated stale Stopped samples
+  cannot restart the timer or republish an expired activity. Resume clears the
+  retention timer. Regression tests cover pause, resume, stop, expiry and
+  stopped-session position stability; Windows runtime behavior is pending.
+- The Yandex HTTPS search button is enabled by default and can be disabled with
+  `--no-share-button`. Discord rejection still retries without the button.
+  The tray context menu now has a GitHub item that opens the source repository.
+  Runtime click-through verification is pending.
 - Per-track cover publication is opt-in via `--share-cover`. The source worker
   reads a thumbnail only for the exact current source/title/artist match; the
   uploader accepts JPEG/PNG/GIF/WebP headers up to 8 MiB and uses a bounded
@@ -67,8 +80,9 @@ logged a successful Discord publish and image upload. The exact SMTC state
 (`Playing` versus `Paused`) was not captured concurrently. Discord IPC returned
 `READY` and accepted `SET_ACTIVITY`; this verifies the RPC exchange, not a
 visual screenshot of the Discord client. CPU percentage is normalized by the
-host's logical processor count. The no-playback sample was not taken to avoid
-interrupting user playback.
+host's logical processor count. New pause/stop retention and tray changes have
+not yet been included in a release build or runtime measurement. The
+no-playback sample was not taken to avoid interrupting user playback.
 
 ## Discord and link constraints
 
@@ -79,9 +93,10 @@ interrupting user playback.
 - Remote-image `mp:` handling is not documented as stable. A static Developer
   Portal asset cannot provide arbitrary per-track artwork. The live Discord IPC
   accepted the uploaded HTTPS URL, but image rendering was not visually checked.
-- The share button opens a Yandex HTTPS search URL, not a track-ID URL. Discord
-  rejection causes a retry without the button; exact-track sharing is not
-  guaranteed.
+- The share button opens a Yandex HTTPS search URL, not a track-ID URL. A
+  browser request returned the Yandex search page, but the live environment
+  displayed a regional availability notice. Exact-track sharing is not
+  guaranteed; Discord rejection causes a retry without the button.
 - The unofficial Yandex API client documents reverse-engineered, undocumented
   endpoints and account-token use. This app deliberately avoids those endpoints
   and their terms/compatibility risks.

@@ -25,7 +25,15 @@ use crate::{
 
 const SAMPLE_INTERVAL: Duration = Duration::from_millis(1_500);
 const RETRY_INTERVAL: Duration = Duration::from_secs(5);
-type PresenceKey = Option<(String, String, String, PlaybackState, Option<String>)>;
+const STOPPED_GRACE_PERIOD: Duration = Duration::from_secs(60);
+type PresenceKey = Option<(
+    String,
+    String,
+    String,
+    PlaybackState,
+    Option<String>,
+    Option<Duration>,
+)>;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
@@ -37,7 +45,7 @@ pub enum ConfigError {
     UnknownArgument(String),
     #[error(
         "usage: sonicyard --discord-app-id ID [--source-match TEXT] \
-         [--share-button] [--share-cover]\n\
+         [--no-share-button] [--share-cover]\n\
          Alternatively set SONICYARD_DISCORD_APP_ID. \
          Browser sessions can be selected with --source-match."
     )]
@@ -70,7 +78,7 @@ impl Config {
     pub fn from_args(args: impl IntoIterator<Item = String>) -> Result<Self, ConfigError> {
         let mut application_id = std::env::var("SONICYARD_DISCORD_APP_ID").ok();
         let mut source_match = "yandex".to_owned();
-        let mut share_button = false;
+        let mut share_button = true;
         let mut share_cover = false;
         let mut args = args.into_iter();
 
@@ -84,6 +92,7 @@ impl Config {
                     source_match = args.next().ok_or(ConfigError::MissingSourceMatchValue)?;
                 }
                 "--share-button" => share_button = true,
+                "--no-share-button" => share_button = false,
                 "--share-cover" => share_cover = true,
                 "--help" | "-h" => return Err(ConfigError::Help),
                 other => return Err(ConfigError::UnknownArgument(other.to_owned())),
@@ -167,59 +176,135 @@ fn monitor_loop(config: Config, stopping: Arc<AtomicBool>, cover_worker: Option<
     let mut publisher = DiscordIpc::new(config.application_id, config.share_button);
     let mut last_key = None;
     let mut last_attempt = None;
+    let mut retention = PlaybackRetention::default();
     let mut cover_key = None;
     let mut cover_url = None;
     let mut cover_requested = false;
 
     while !stopping.load(Ordering::Acquire) {
-        let result = source.current(&config.source_match);
-        match result {
-            Ok(mut playback) => {
-                if let Some(worker) = &cover_worker {
-                    let current_key = playback.as_ref().map(|item| {
-                        CoverKey::new(&item.source_id, &item.track.artist, &item.track.title)
-                    });
-                    if current_key != cover_key {
-                        cover_key = current_key;
-                        cover_url = None;
-                        cover_requested = false;
-                    }
+        let observed = match source.current(&config.source_match) {
+            Ok(playback) => playback,
+            Err(error) => {
+                warn!(%error, "could not read Windows media session");
+                None
+            }
+        };
+        let mut playback = retention
+            .update(observed, Instant::now())
+            .cloned();
 
-                    if let Some(result) = worker.try_result() {
-                        if cover_key.as_ref() == Some(&result.key) {
-                            cover_requested = true;
-                            match result.url {
-                                Ok(url) => {
-                                    if url.is_some() {
-                                        info!("uploaded current track artwork to imgdb.io");
-                                    }
-                                    cover_url = url;
-                                }
-                                Err(error) => warn!(%error, "track artwork is unavailable"),
+        if let Some(worker) = &cover_worker {
+            let current_key = playback.as_ref().map(|item| {
+                CoverKey::new(&item.source_id, &item.track.artist, &item.track.title)
+            });
+            if current_key != cover_key {
+                cover_key = current_key;
+                cover_url = None;
+                cover_requested = false;
+            }
+
+            if let Some(result) = worker.try_result() {
+                if cover_key.as_ref() == Some(&result.key) {
+                    cover_requested = true;
+                    match result.url {
+                        Ok(url) => {
+                            if url.is_some() {
+                                info!("uploaded current track artwork to imgdb.io");
                             }
+                            cover_url = url;
                         }
-                    }
-
-                    if let Some(key) = &cover_key {
-                        if !cover_requested {
-                            cover_requested = worker.request(key.clone());
-                        }
-                    }
-                    if let Some(item) = playback.as_mut() {
-                        item.track.cover_url.clone_from(&cover_url);
+                        Err(error) => warn!(%error, "track artwork is unavailable"),
                     }
                 }
-                publish_if_changed(
-                    &mut publisher,
-                    playback.as_ref(),
-                    &mut last_key,
-                    &mut last_attempt,
-                );
             }
-            Err(error) => warn!(%error, "could not read Windows media session"),
+
+            if let Some(key) = &cover_key {
+                if !cover_requested {
+                    cover_requested = worker.request(key.clone());
+                }
+            }
+            if let Some(item) = playback.as_mut() {
+                item.track.cover_url.clone_from(&cover_url);
+            }
         }
+
+        publish_if_changed(
+            &mut publisher,
+            playback.as_ref(),
+            &mut last_key,
+            &mut last_attempt,
+        );
         thread::sleep(SAMPLE_INTERVAL);
     }
+}
+
+#[derive(Default)]
+struct PlaybackRetention {
+    playback: Option<Playback>,
+    stopped_at: Option<Instant>,
+    expired_track: Option<(String, String, String)>,
+}
+
+impl PlaybackRetention {
+    fn update(&mut self, current: Option<Playback>, now: Instant) -> Option<&Playback> {
+        match current {
+            Some(playback) if playback.state == PlaybackState::Stopped => {
+                let already_expired = self.expired_track.as_ref().is_some_and(
+                    |(source_id, artist, title)| {
+                        source_id == &playback.source_id
+                            && artist == &playback.track.artist
+                            && title == &playback.track.title
+                    },
+                );
+                if !already_expired {
+                    let track_changed = self
+                        .playback
+                        .as_ref()
+                        .is_none_or(|previous| !same_track(previous, &playback));
+                    if self.stopped_at.is_none() || track_changed {
+                        self.playback = Some(playback);
+                        self.stopped_at = Some(now);
+                    }
+                }
+            }
+            Some(playback) => {
+                self.playback = Some(playback);
+                self.stopped_at = None;
+                self.expired_track = None;
+            }
+            None => {
+                if let Some(playback) = self.playback.as_mut() {
+                    playback.state = PlaybackState::Stopped;
+                    self.stopped_at.get_or_insert(now);
+                }
+            }
+        }
+
+        if self
+            .stopped_at
+            .is_some_and(|stopped_at| now.duration_since(stopped_at) >= STOPPED_GRACE_PERIOD)
+        {
+            self.expired_track = self.playback.as_ref().map(playback_identity);
+            self.playback = None;
+            self.stopped_at = None;
+        }
+
+        self.playback.as_ref()
+    }
+}
+
+fn same_track(left: &Playback, right: &Playback) -> bool {
+    left.source_id == right.source_id
+        && left.track.artist == right.track.artist
+        && left.track.title == right.track.title
+}
+
+fn playback_identity(playback: &Playback) -> (String, String, String) {
+    (
+        playback.source_id.clone(),
+        playback.track.artist.clone(),
+        playback.track.title.clone(),
+    )
 }
 
 fn publish_if_changed(
@@ -235,6 +320,7 @@ fn publish_if_changed(
             item.track.title.clone(),
             item.state,
             item.track.cover_url.clone(),
+            (item.state != PlaybackState::Playing).then_some(item.position),
         )
     });
     if last_key.as_ref() == Some(&key) {
@@ -303,6 +389,15 @@ mod tests {
     }
 
     #[test]
+    fn share_button_is_enabled_by_default_and_can_be_disabled() {
+        let args = ["--discord-app-id", "123"].map(str::to_owned);
+        assert!(Config::from_args(args).expect("configuration").share_button);
+
+        let args = ["--discord-app-id", "123", "--no-share-button"].map(str::to_owned);
+        assert!(!Config::from_args(args).expect("configuration").share_button);
+    }
+
+    #[test]
     fn publishes_first_track_and_play_state_changes_once() {
         let mut publisher = MockPublisher::default();
         let mut last_key = None;
@@ -335,5 +430,100 @@ mod tests {
         publish_if_changed(&mut publisher, None, &mut last_key, &mut last_attempt);
 
         assert_eq!(publisher.updates, vec![None]);
+    }
+
+    #[test]
+    fn retains_the_last_timecode_for_one_minute_after_stop() {
+        let start = Instant::now();
+        let mut retention = PlaybackRetention::default();
+        let current = playback();
+
+        assert_eq!(
+            retention.update(Some(current.clone()), start).map(|p| p.state),
+            Some(PlaybackState::Playing)
+        );
+        assert_eq!(
+            retention
+                .update(None, start + Duration::from_secs(10))
+                .map(|p| (p.state, p.position)),
+            Some((PlaybackState::Stopped, Duration::from_secs(5)))
+        );
+        assert!(retention
+            .update(None, start + Duration::from_secs(69))
+            .is_some());
+        assert!(retention
+            .update(None, start + Duration::from_secs(70))
+            .is_none());
+    }
+
+    #[test]
+    fn stopped_session_keeps_final_position_and_does_not_reappear_after_expiry() {
+        let start = Instant::now();
+        let mut retention = PlaybackRetention::default();
+        let mut stopped = playback();
+        stopped.state = PlaybackState::Stopped;
+        stopped.position = Duration::from_secs(30);
+
+        assert_eq!(
+            retention.update(Some(stopped.clone()), start).map(|p| p.position),
+            Some(Duration::from_secs(30))
+        );
+        stopped.position = Duration::from_secs(35);
+        assert_eq!(
+            retention
+                .update(Some(stopped.clone()), start + Duration::from_secs(10))
+                .map(|p| p.position),
+            Some(Duration::from_secs(30))
+        );
+        assert!(retention
+            .update(Some(stopped.clone()), start + Duration::from_secs(60))
+            .is_none());
+        assert!(retention
+            .update(Some(stopped), start + Duration::from_secs(61))
+            .is_none());
+    }
+
+    #[test]
+    fn resuming_before_the_stop_timeout_restores_live_playback() {
+        let start = Instant::now();
+        let mut retention = PlaybackRetention::default();
+        retention.update(Some(playback()), start);
+        retention.update(None, start + Duration::from_secs(10));
+
+        let mut resumed = playback();
+        resumed.position = Duration::from_secs(20);
+        assert_eq!(
+            retention
+                .update(Some(resumed), start + Duration::from_secs(30))
+                .map(|p| (p.state, p.position)),
+            Some((PlaybackState::Playing, Duration::from_secs(20)))
+        );
+        assert_eq!(
+            retention
+                .update(None, start + Duration::from_secs(89))
+                .map(|p| p.state),
+            Some(PlaybackState::Stopped)
+        );
+    }
+
+    #[test]
+    fn paused_playback_is_not_cleared_by_the_stop_timeout() {
+        let start = Instant::now();
+        let mut retention = PlaybackRetention::default();
+        let mut paused = playback();
+        paused.state = PlaybackState::Paused;
+
+        assert_eq!(
+            retention
+                .update(Some(paused.clone()), start)
+                .map(|p| p.state),
+            Some(PlaybackState::Paused)
+        );
+        assert_eq!(
+            retention
+                .update(Some(paused), start + Duration::from_secs(120))
+                .map(|p| p.state),
+            Some(PlaybackState::Paused)
+        );
     }
 }
