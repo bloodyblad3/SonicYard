@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use windows::{
-    core::{HSTRING, Interface},
+    core::{Interface, HSTRING},
     Media::Control::{
         GlobalSystemMediaTransportControlsSession,
         GlobalSystemMediaTransportControlsSessionManager,
