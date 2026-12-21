@@ -21,20 +21,21 @@
 - A named Windows mutex now prevents multiple SonicYard tray processes.
   Launching a second copy during runtime testing exited successfully without
   creating a second process.
-- Discord omits live timestamps for paused activities, which caused the
-  progress display to disappear. Paused and stopped activities now include a
-  static `position / duration` with a pause/stop glyph; only Playing carries
-  advancing timestamps. Discord rejected `timestamps: null` because timestamps
-  must be an object. Non-playing states now send an empty object, verified
-  against live Discord IPC using a paused Chrome SMTC session. The
-  client accepted the payload; visual confirmation that Discord no longer
-  displays its application-runtime timer is still outstanding. The last track
-  is retained for 60 seconds
-  after SMTC reports Stopped or the session disappears; repeated stale Stopped
-  samples cannot restart the timer or republish an expired activity. Resume
-  clears the retention timer. The previous build omitted timestamps on pause,
-  but the user still saw an application runtime; this change sends an empty
-  timestamps object instead.
+- Discord displays a runtime when the activity has no usable timestamps. Paused
+  updates now keep `start` and `end` timestamps, rebased to the frozen SMTC
+  position once per one-second sample. The activity `name`, `details`, and
+  `state` are identical across Playing and Paused; no pause glyph or timecode
+  is appended to the text. Discord has no pause field in the RPC activity
+  timestamps, so periodic local IPC updates are used to keep the progress bar
+  at the paused position. Live-client visual and rate-limit verification is
+  pending.
+- Only app identities containing both Yandex and Music in English or Russian
+  are eligible. Arbitrary `--source-match` was removed because browser SMTC
+  identifies the browser process, not its tab URL; selecting Chrome/Edge could
+  publish a YouTube video. Ordinary browser tabs are intentionally ignored.
+- `Stopped`, `Unknown`, and missing SMTC sessions clear Discord activity on the
+  next one-second sample. A `Paused` session remains eligible and retains its
+  last position; the previous 60-second stopped-track retention was removed.
 - The running instance that lost its cover had been started without
   `--share-cover`. That flag is required by design because cover bytes are sent
   to the external public image host `imgdb.io`; without it, no uploader worker
@@ -60,9 +61,8 @@
   also requires an explicitly configured connector; this was added and the
   subsequent upload succeeded. The flag is off by default.
 - Track IDs remain unavailable from SMTC.
-- Browser media identity is process-level; separate tabs cannot be reliably
-  identified. `--source-match` is an explicit user filter, not proof the tab is
-  Yandex Music.
+- Yandex Music running as a normal browser tab cannot be reliably identified
+  separately from YouTube or other media in that browser. It is not selected.
 
 ## Quality and supply chain
 
