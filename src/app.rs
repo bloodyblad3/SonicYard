@@ -189,7 +189,12 @@ fn monitor_loop(
                         if cover_key.as_ref() == Some(&result.key) {
                             cover_requested = true;
                             match result.url {
-                                Ok(url) => cover_url = url,
+                                Ok(url) => {
+                                    if url.is_some() {
+                                        info!("uploaded current track artwork to imgdb.io");
+                                    }
+                                    cover_url = url;
+                                }
                                 Err(error) => warn!(%error, "track artwork is unavailable"),
                             }
                         }
