@@ -196,7 +196,7 @@ fn activity_payload(playback: &Playback, share_button: bool, include_cover: bool
         }
         activity["timestamps"] = timestamps;
     } else {
-        activity["timestamps"] = Value::Null;
+        activity["timestamps"] = json!({});
     }
 
     if share_button {
@@ -433,7 +433,10 @@ mod tests {
             "https://imgdb.io/abc.jpg"
         );
         assert_eq!(activity["state"], "Исполнитель · ⏸ · 1:23 / 1:01:05");
-        assert!(activity["timestamps"].is_null());
+        assert!(activity["timestamps"]
+            .as_object()
+            .expect("timestamps object")
+            .is_empty());
     }
 
     #[test]
@@ -453,12 +456,18 @@ mod tests {
 
         assert_eq!(paused["details"], "Название");
         assert_eq!(paused["state"], "Исполнитель · ⏸ · 1:23 / 1:01:05");
-        assert!(paused["timestamps"].is_null());
+        assert!(paused["timestamps"]
+            .as_object()
+            .expect("timestamps object")
+            .is_empty());
 
         playback.state = PlaybackState::Stopped;
         let stopped = activity_payload(&playback, false, false);
         assert_eq!(stopped["state"], "Исполнитель · ⏹ · 1:23 / 1:01:05");
-        assert!(stopped["timestamps"].is_null());
+        assert!(stopped["timestamps"]
+            .as_object()
+            .expect("timestamps object")
+            .is_empty());
     }
 
     #[test]

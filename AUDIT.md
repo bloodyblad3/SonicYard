@@ -23,13 +23,14 @@
   creating a second process.
 - Discord omits live timestamps for paused activities, which caused the
   progress display to disappear. Paused and stopped activities now include a
-  explicit null `timestamps` to clear any previously active timer and use a
-  static `position / duration` with a pause/stop glyph. Only Playing carries
-  advancing timestamps. The last track is retained for 60 seconds after SMTC
-  reports Stopped or the session disappears; repeated stale Stopped samples
-  cannot restart the timer or republish an expired activity. Resume clears the
-  retention timer. The previous build sent no timestamps for pause; the user
-  still saw an application runtime, so the new explicit-null behavior needs
+  static `position / duration` with a pause/stop glyph; only Playing carries
+  advancing timestamps. Discord rejected `timestamps: null` because timestamps
+  must be an object. Non-playing states now send an empty object, which will be
+  verified against the live RPC. The last track is retained for 60 seconds
+  after SMTC reports Stopped or the session disappears; repeated stale Stopped
+  samples cannot restart the timer or republish an expired activity. Resume
+  clears the retention timer. The previous build omitted timestamps on pause,
+  but the user still saw an application runtime; the empty-object behavior needs
   live Discord-client verification.
 - The running instance that lost its cover had been started without
   `--share-cover`. That flag is required by design because cover bytes are sent
