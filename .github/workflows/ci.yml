@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - "feat/**"
+      - "chore/**"
+      - "perf/**"
+  pull_request:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - name: Generate lockfile
+        run: cargo generate-lockfile
+      - name: Format
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Test
+        run: cargo test --all-targets
+      - name: Install audit tools
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit,cargo-deny
+          fallback: none
+      - name: Audit dependencies
+        run: cargo audit
+      - name: Check dependency licenses and sources
+        run: cargo deny check
+      - name: Build release binary
+        run: cargo build --release --locked
+      - name: Report release binary size
+        shell: pwsh
+        run: |
+          $binary = Get-Item target/release/sonicyard.exe
+          Write-Host "Release binary size: $($binary.Length) bytes"
+      - name: Preserve lockfile for the local checkout
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cargo-lock
+          path: Cargo.lock
+          if-no-files-found: ignore

@@ -1,0 +1,225 @@
+use std::{
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+use tracing::{info, warn};
+
+use crate::{
+    domain::{Playback, PlaybackState},
+    presence::{DiscordIpc, PresencePublisher},
+    source::{PlaybackSource, SmtcSource},
+};
+
+const SAMPLE_INTERVAL: Duration = Duration::from_millis(1_500);
+const RETRY_INTERVAL: Duration = Duration::from_secs(5);
+
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    #[error("--discord-app-id needs a value")]
+    MissingApplicationIdValue,
+    #[error("--source-match needs a value")]
+    MissingSourceMatchValue,
+    #[error("unknown argument: {0}")]
+    UnknownArgument(String),
+    #[error(
+        "usage: sonicyard --discord-app-id ID [--source-match TEXT] [--share-button]\n\
+         Alternatively set SONICYARD_DISCORD_APP_ID. \
+         Browser sessions can be selected with --source-match."
+    )]
+    Help,
+    #[error("set SONICYARD_DISCORD_APP_ID or pass --discord-app-id from Discord Developer Portal")]
+    MissingApplicationId,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum AppError {
+    #[error("could not start playback worker: {0}")]
+    WorkerSpawn(#[from] std::io::Error),
+    #[error("playback worker thread panicked")]
+    WorkerPanicked,
+    #[error(transparent)]
+    Tray(#[from] windows::core::Error),
+}
+
+#[derive(Clone, Debug)]
+pub struct Config {
+    pub application_id: String,
+    pub source_match: String,
+    pub share_button: bool,
+}
+
+impl Config {
+    pub fn from_args(args: impl IntoIterator<Item = String>) -> Result<Self, ConfigError> {
+        let mut application_id = std::env::var("SONICYARD_DISCORD_APP_ID").ok();
+        let mut source_match = "yandex".to_owned();
+        let mut share_button = false;
+        let mut args = args.into_iter();
+
+        while let Some(argument) = args.next() {
+            match argument.as_str() {
+                "--discord-app-id" => {
+                    application_id =
+                        Some(args.next().ok_or(ConfigError::MissingApplicationIdValue)?);
+                }
+                "--source-match" => {
+                    source_match = args.next().ok_or(ConfigError::MissingSourceMatchValue)?;
+                }
+                "--share-button" => share_button = true,
+                "--help" | "-h" => return Err(ConfigError::Help),
+                other => return Err(ConfigError::UnknownArgument(other.to_owned())),
+            }
+        }
+
+        let application_id = application_id
+            .filter(|value| !value.trim().is_empty())
+            .ok_or(ConfigError::MissingApplicationId)?;
+
+        Ok(Self {
+            application_id,
+            source_match,
+            share_button,
+        })
+    }
+}
+
+pub fn run(config: Config) -> Result<(), AppError> {
+    let stopping = Arc::new(AtomicBool::new(false));
+    let monitor_stopping = Arc::clone(&stopping);
+    let worker = thread::Builder::new()
+        .name("sonicyard-playback".to_owned())
+        .spawn(move || monitor_loop(config, monitor_stopping))?;
+
+    let tray_result = crate::tray::run(Arc::clone(&stopping));
+    stopping.store(true, Ordering::Release);
+    worker.join().map_err(|_| AppError::WorkerPanicked)?;
+    tray_result?;
+    Ok(())
+}
+
+fn monitor_loop(config: Config, stopping: Arc<AtomicBool>) {
+    let source = SmtcSource;
+    let mut publisher = DiscordIpc::new(config.application_id, config.share_button);
+    let mut last_key = None;
+    let mut last_attempt = None;
+
+    while !stopping.load(Ordering::Acquire) {
+        let result = source.current();
+        match result {
+            Ok(playback) => {
+                let playback = playback.filter(|item| {
+                    item.source_id
+                        .to_lowercase()
+                        .contains(&config.source_match.to_lowercase())
+                        && item.state != PlaybackState::Stopped
+                });
+                publish_if_changed(
+                    &mut publisher,
+                    playback.as_ref(),
+                    &mut last_key,
+                    &mut last_attempt,
+                );
+            }
+            Err(error) => warn!(%error, "could not read Windows media session"),
+        }
+        thread::sleep(SAMPLE_INTERVAL);
+    }
+}
+
+fn publish_if_changed(
+    publisher: &mut impl PresencePublisher,
+    playback: Option<&Playback>,
+    last_key: &mut Option<(String, String, String, PlaybackState)>,
+    last_attempt: &mut Option<Instant>,
+) {
+    let key = playback.map(|item| {
+        (
+            item.source_id.clone(),
+            item.track.artist.clone(),
+            item.track.title.clone(),
+            item.state,
+        )
+    });
+    if key == *last_key {
+        return;
+    }
+    if last_attempt.is_some_and(|attempt| attempt.elapsed() < RETRY_INTERVAL) {
+        return;
+    }
+
+    match publisher.publish(playback) {
+        Ok(()) => {
+            if key.is_some() {
+                info!("published current playback to Discord");
+            } else {
+                info!("cleared Discord activity");
+            }
+            *last_key = key;
+            *last_attempt = None;
+        }
+        Err(error) => {
+            warn!(%error, "could not publish Discord activity");
+            *last_attempt = Some(Instant::now());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{domain::Track, presence::PresenceError};
+
+    #[derive(Default)]
+    struct MockPublisher {
+        updates: Vec<Option<(String, String)>>,
+    }
+
+    impl PresencePublisher for MockPublisher {
+        fn publish(&mut self, playback: Option<&Playback>) -> Result<(), PresenceError> {
+            self.updates
+                .push(playback.map(|item| (item.track.artist.clone(), item.track.title.clone())));
+            Ok(())
+        }
+    }
+
+    fn playback() -> Playback {
+        Playback {
+            track: Track {
+                title: "Song".to_owned(),
+                artist: "Artist".to_owned(),
+                cover_url: None,
+            },
+            state: PlaybackState::Playing,
+            position: Duration::from_secs(5),
+            duration: Some(Duration::from_secs(100)),
+            source_id: "YandexMusic".to_owned(),
+        }
+    }
+
+    #[test]
+    fn publishes_first_track_and_play_state_changes_once() {
+        let mut publisher = MockPublisher::default();
+        let mut last_key = None;
+        let mut last_attempt = None;
+        let current = playback();
+
+        publish_if_changed(
+            &mut publisher,
+            Some(&current),
+            &mut last_key,
+            &mut last_attempt,
+        );
+        publish_if_changed(
+            &mut publisher,
+            Some(&current),
+            &mut last_key,
+            &mut last_attempt,
+        );
+
+        assert_eq!(publisher.updates.len(), 1);
+    }
+}

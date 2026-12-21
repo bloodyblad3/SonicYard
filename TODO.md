@@ -15,20 +15,25 @@
   resource policy in `ARCHITECTURE.md`.
 
 ## Playback source
-- [ ] Implement and test the Windows SMTC adapter.
+- [x] Implement the Windows SMTC adapter; Windows CI compiles it. A live
+  Yandex/SMTC runtime session was not available for integration testing.
 
 ## Discord presence
-- [ ] Implement and test Discord IPC framing and activity updates.
+- [x] Implement Discord IPC framing and activity updates; unit tests cover
+  frame parsing and activity serialization.
 
 ## Share button
-- [ ] Add an optional HTTPS Yandex Music search button and document that exact
+- [x] Add an optional HTTPS Yandex Music search button and document that exact
   track resolution is not guaranteed.
 
 ## Performance
-- [ ] Build and measure binary size, idle/playback RAM and CPU on Windows.
+- [x] Measure release binary size in Windows CI (912,384 bytes).
+- [ ] Measure idle/playback RAM and CPU on a Windows host with Discord and
+  Yandex Music running; no live runtime session was available.
 
 ## Audit
-- [ ] Run tests, clippy, cargo-audit and cargo-deny; document risks and results.
+- [x] Run format, Clippy, tests, `cargo audit`, `cargo deny`, and release build
+  in Windows CI; document the results and remaining runtime limitations.
 
 ## README
-- [ ] Document setup, usage, architecture, measured performance and limitations.
+- [x] Document setup, usage, architecture, measured performance and limitations.

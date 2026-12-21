@@ -9,8 +9,8 @@ no platform or Discord dependencies.
 
 The layers are:
 
-- `domain`: validated track metadata, playback position and state.
-- `source`: an SMTC adapter behind a playback-source trait.
+- `domain`: track metadata, playback position and state.
+- `source`: an SMTC adapter behind the `PlaybackSource` trait.
 - `presence`: Discord IPC Rich Presence behind a publisher trait.
 - `app`: configuration, polling, change detection and lifecycle.
 - `main`: command-line configuration, tracing, and Windows tray entry point.
@@ -22,17 +22,17 @@ Windows, Discord, or network access.
 ## Data flow and resource policy
 
 SMTC exposes current media properties, playback state and timeline information.
-Its manager also exposes session-change events, but initially sampling the
-current session every 1.5 seconds keeps the Windows adapter synchronous and
-small. Discord IPC is local named-pipe I/O, not network polling. Publish only
-when the track or play/pause state changes; Discord timestamps render progress
-without periodic updates. Fetch a thumbnail only on a track change and retain
-only the current track's metadata/image URL.
+Its manager also exposes session-change events, but sampling the current
+session every 1.5 seconds keeps this first adapter synchronous and small.
+Discord IPC is local named-pipe I/O, not network polling. Keep the pipe open
+for the lifetime of the app and publish only when the track or play/pause state
+changes; Discord timestamps render progress without periodic updates.
 
-The current session is selected by Windows. SMTC source identity is used to
-avoid publishing unrelated media where it can be recognized; browser-hosted
-Yandex Music may identify as the browser and cannot always be distinguished
-from other tabs.
+The current session is selected by Windows. By default the source filter looks
+for `yandex` in its app identity. `--source-match` can select a browser process,
+but browser-hosted Yandex Music cannot reliably be distinguished from other
+media tabs. SMTC's thumbnail is a stream, not a public image URL or track ID;
+the current adapter does not publish per-track artwork.
 
 ## Platform and integration choices
 
@@ -43,23 +43,26 @@ from other tabs.
 - Discord Rich Presence uses its documented local IPC pipe rather than the
   deprecated localhost WebSocket or a third-party SDK. Discord still needs to
   be running, and an Application ID is required.
-- External cover URLs use Discord's `mp:` image-proxy convention only if the
-  installed client accepts it; this convention is not documented as a stable
-  Rich Presence asset contract. A registered Developer Portal image is the
-  supported fallback, but cannot represent arbitrary per-track artwork.
-- SMTC normally does not expose a Yandex track ID. The optional button opens a
-  Yandex Music search URL made from artist and title; it cannot guarantee an
-  exact track match. It is an HTTPS URL rather than localhost or a custom
-  protocol, but Discord may still reject or suppress activity buttons.
+- SMTC normally does not expose a Yandex track ID or artwork URL. The optional
+  button opens a Yandex Music search URL made from artist and title; it cannot
+  guarantee an exact track match. It is HTTPS, not localhost or a custom
+  scheme. If Discord rejects the button payload, retry the status without the
+  button. There is no confirmed Rich Presence URL scheme allowlist or documented
+  string-size contract in the reviewed RPC reference; payload strings are
+  conservatively limited in code.
+- Discord Rich Presence art uses Developer Portal asset keys in its supported
+  path. `mp:` remote-image handling is client-dependent and not documented as
+  stable; this app does not claim per-track cover display until a supported
+  source URL is available.
 
 ## Dependencies
 
 Keep the runtime synchronous. Use `windows` for SMTC and the Win32 tray/message
-loop, `serde_json` for Discord's documented JSON RPC payload, and `tracing` /
-`tracing-subscriber` for diagnostics. Keep domain error types in `thiserror`;
-use `anyhow` only in `main`. Avoid HTTP clients, Yandex API tokens, async
-runtimes and image decoders: the source supplies a URL, and no remote lookup is
-needed. Each dependency's actual resolved version and feature set belongs in
+loop, `serde_json` for Discord's documented JSON RPC payload, `tracing` and
+`tracing-subscriber` for diagnostics, `thiserror` in library code, and `anyhow`
+at the executable boundary. Avoid HTTP clients, Yandex API tokens, async
+runtimes and image decoders: this implementation makes no Yandex API calls.
+Each dependency's actual resolved version and feature set belongs in
 `Cargo.lock` and `AUDIT.md`.
 
 ## Release profile
