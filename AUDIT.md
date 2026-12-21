@@ -25,18 +25,23 @@
   progress display to disappear. Paused and stopped activities now include a
   static `position / duration` with a pause/stop glyph; only Playing carries
   advancing timestamps. Discord rejected `timestamps: null` because timestamps
-  must be an object. Non-playing states now send an empty object, which will be
-  verified against the live RPC. The last track is retained for 60 seconds
+  must be an object. Non-playing states now send an empty object, verified
+  against live Discord IPC using a paused Chrome SMTC session. The
+  client accepted the payload; visual confirmation that Discord no longer
+  displays its application-runtime timer is still outstanding. The last track
+  is retained for 60 seconds
   after SMTC reports Stopped or the session disappears; repeated stale Stopped
   samples cannot restart the timer or republish an expired activity. Resume
   clears the retention timer. The previous build omitted timestamps on pause,
-  but the user still saw an application runtime; the empty-object behavior needs
-  live Discord-client verification.
+  but the user still saw an application runtime; this change sends an empty
+  timestamps object instead.
 - The running instance that lost its cover had been started without
   `--share-cover`. That flag is required by design because cover bytes are sent
   to the external public image host `imgdb.io`; without it, no uploader worker
   starts and Discord receives no cover URL. The live Yandex/Discord test with
-  the corrected launch flag is pending.
+  the corrected launch flag is pending. The validated executable is now
+  running with `--share-cover`, but no Yandex Music process or active SMTC
+  session was available to verify a live upload or pause/resume retention.
 - The Yandex HTTPS search button is enabled by default and can be disabled with
   `--no-share-button`. Discord rejection still retries without the button.
   The tray context menu now has a GitHub item that invokes `ShellExecuteW` for
@@ -63,18 +68,17 @@
 
 - Local `cargo`, `rustc`, and `rustup` were not available in the environment.
   Windows GitHub Actions is the validation environment.
-- Latest complete Windows CI run `50815561561` passed format, Clippy, tests
-  (25 passed), `cargo audit`, `cargo deny check`, and the Windows release build.
-  `cargo audit` scanned 104 dependency crates without reported advisories.
-  `cargo deny` passed advisory, ban, license, and source checks, with duplicate
-  version warnings for `syn` and `windows-link`. The release executable
-  measured 1,382,400 bytes.
+- Latest complete Windows CI run `50822148137` passed format, Clippy, tests
+  (27 passed), `cargo audit`, `cargo deny check`, and the Windows release build.
+  `cargo audit` reported no advisories. `cargo deny` passed advisory, ban,
+  license, and source checks, with duplicate version warnings for `syn` and
+  `windows-link`. The release executable measured 1,381,888 bytes.
 - `cargo deny` reports two versions each of `syn` and `windows-link`; these are
   distinct transitive version requirements. The unpublished SonicYard package
   has no license expression and is excluded from dependency license checks.
 - `deny.toml` allows only the encountered Apache-2.0, MIT, and Unicode-3.0
   licenses; unknown sources are denied.
-- The 1,374,208-byte result is the executable file size, not a `cargo bloat`
+- The 1,381,888-byte result is the executable file size, not a `cargo bloat`
   report.
 
 ## Runtime measurements
