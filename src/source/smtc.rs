@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use windows::{
-    core::HSTRING,
+    core::{HSTRING, Interface},
     Media::Control::{
         GlobalSystemMediaTransportControlsSession,
         GlobalSystemMediaTransportControlsSessionManager,
@@ -121,7 +121,7 @@ fn read_thumbnail_for(key: &CoverKey) -> Result<Option<Vec<u8>>, SmtcError> {
             continue;
         }
         let thumbnail = properties.Thumbnail()?;
-        if thumbnail.is_null() {
+        if thumbnail.as_raw().is_null() {
             return Ok(None);
         }
         let stream = thumbnail.OpenReadAsync()?.get()?;
