@@ -80,16 +80,16 @@
 
 | State | RAM | CPU |
 |---|---:|---:|
-| No active SMTC session, current release, 30 seconds after activity clear | 15.30 MiB working set | 0 CPU-seconds measured (below accounting resolution), 12 logical processors |
+| No matching Yandex SMTC session, current release, 30 seconds after activity clear | 15.30 MiB working set | 0 CPU-seconds measured (below accounting resolution), 12 logical processors |
 | Earlier release after status and artwork upload, 30-second sample | 19.11 MiB working set | 0.0156 CPU-seconds; 0.0043% of 12 logical-processor capacity |
 
-The no-session sample was taken on the current Windows host with the final
-release executable, after the stopped activity had cleared. The active-status
-sample predates this change and its exact SMTC state (`Playing` versus `Paused`)
-was not captured. CPU percentage is normalized by the host's logical processor
-count. The zero CPU delta is limited by the process accounting resolution, not
-proof that CPU use is mathematically zero. The current build's active-playback
-memory/CPU was not remeasured.
+The no-matching-Yandex-session sample was taken on the current Windows host
+with the final release executable, after the stopped activity had cleared. The
+active-status sample predates this change and its exact SMTC state (`Playing`
+versus `Paused`) was not captured. CPU percentage is normalized by the host's
+logical processor count. The zero CPU delta is limited by the process
+accounting resolution, not proof that CPU use is mathematically zero. The
+current build's active-playback memory/CPU was not remeasured.
 
 ## Discord and link constraints
 
