@@ -54,7 +54,7 @@ pub fn run(stopping: Arc<AtomicBool>) -> Result<()> {
             0,
             None,
             None,
-            instance,
+            Some(instance.into()),
             None,
         )?
     };
@@ -140,25 +140,21 @@ unsafe extern "system" fn window_proc(
 }
 
 unsafe fn show_menu(hwnd: HWND) -> Result<()> {
+    let mut point = POINT::default();
+    unsafe {
+        GetCursorPos(&mut point)?;
+    }
     let menu = unsafe { CreatePopupMenu()? };
     let label: PCWSTR = w!("Exit");
-    if !unsafe { AppendMenuW(menu, MF_STRING, EXIT_COMMAND, label) }.as_bool() {
+    if let Err(error) = unsafe { AppendMenuW(menu, MF_STRING, EXIT_COMMAND, label) } {
         unsafe {
             DestroyMenu(menu);
         }
-        return Err(Error::from_win32());
-    }
-
-    let mut point = POINT::default();
-    if !unsafe { GetCursorPos(&mut point) }.as_bool() {
-        unsafe {
-            DestroyMenu(menu);
-        }
-        return Err(Error::from_win32());
+        return Err(error);
     }
     unsafe {
         SetForegroundWindow(hwnd);
-        TrackPopupMenu(menu, TPM_RIGHTBUTTON, point.x, point.y, 0, hwnd, None);
+        TrackPopupMenu(menu, TPM_RIGHTBUTTON, point.x, point.y, None, hwnd, None);
         DestroyMenu(menu);
     }
     Ok(())

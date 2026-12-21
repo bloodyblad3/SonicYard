@@ -58,6 +58,13 @@ host with Rust, Discord, and a Yandex Music SMTC session.
   and SET_ACTIVITY only; real-client authorization and tester eligibility have
   not been verified and may block use.
 
+Research references: [SMTC manager](https://learn.microsoft.com/en-us/uwp/api/windows.media.control.globalsystemmediatransportcontrolssessionmanager),
+[SMTC media properties](https://learn.microsoft.com/en-us/uwp/api/windows.media.control.globalsystemmediatransportcontrolssession.trygetmediapropertiesasync),
+[Discord RPC](https://docs.discord.com/developers/topics/rpc),
+[Discord Rich Presence](https://docs.discord.com/developers/platform/rich-presence),
+[Discord Rich Presence best practices](https://docs.discord.com/developers/rich-presence/best-practices),
+[unofficial Yandex Music client](https://github.com/MarshalX/yandex-music-api).
+
 ## Dependencies
 
 | Crate | Purpose | Alternative / reason |

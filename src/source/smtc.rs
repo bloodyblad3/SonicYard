@@ -6,6 +6,7 @@ use windows::{
         GlobalSystemMediaTransportControlsSessionManager,
         GlobalSystemMediaTransportControlsSessionPlaybackStatus,
     },
+    Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize},
 };
 
 use crate::domain::{Playback, PlaybackState, Track};
@@ -19,15 +20,35 @@ pub enum SmtcError {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SmtcSource;
 
+struct MtaGuard;
+
+impl MtaGuard {
+    fn initialize() -> Result<Self, windows::core::Error> {
+        unsafe {
+            RoInitialize(RO_INIT_MULTITHREADED)?;
+        }
+        Ok(Self)
+    }
+}
+
+impl Drop for MtaGuard {
+    fn drop(&mut self) {
+        unsafe {
+            RoUninitialize();
+        }
+    }
+}
+
 impl crate::source::PlaybackSource for SmtcSource {
     type Error = SmtcError;
 
     fn current(&self) -> Result<Option<Playback>, Self::Error> {
-        let _apartment = windows::core::initialize_mta()?;
+        let _apartment = MtaGuard::initialize()?;
         let manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()?.get()?;
-        let Some(session) = manager.GetCurrentSession()? else {
+        if manager.GetSessions()?.Size()? == 0 {
             return Ok(None);
-        };
+        }
+        let session = manager.GetCurrentSession()?;
 
         let properties = session.TryGetMediaPropertiesAsync()?.get()?;
         let title = nonempty(properties.Title()?);
