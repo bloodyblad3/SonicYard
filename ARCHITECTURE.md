@@ -28,10 +28,13 @@ IPC is local named-pipe I/O, not network polling. Keep the pipe open for the
 lifetime of the app and publish on track, state, or cover changes. On the first
 paused sample, cache that track's position and keep it fixed until playback
 resumes, the track changes, or the session disappears. Re-send timestamps once
-per second, rebased to that cached position, so Discord keeps rendering a
-stationary progress bar. Track name, title, and artist remain unchanged during
-pause. A stopped track or missing eligible session clears the activity
-immediately. A tray menu exposes the repository link and Exit.
+per second, rebased to that cached position. Reopening the Discord activity
+card showed the cached position, but an already-open card continued advancing
+its displayed time during live testing. RPC has no documented paused field, and
+a supported way to force an open card to redraw has not been verified. Track
+name, title, and artist remain unchanged during pause. A stopped track or
+missing eligible session clears the activity immediately. A tray menu exposes
+the repository link and Exit.
 
 The adapter checks Windows' current session first, then scans other SMTC
 sessions whose app identity contains both `yandex`/`яндекс` and

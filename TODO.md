@@ -65,10 +65,10 @@
 ## Third review: pause, stop, sharing and tray
 - [x] Reproduce SMTC `Playing`, `Paused`, `Stopped`, and missing-session
   transitions; identify why Discord falls back to app runtime on pause.
-- [x] Keep paused position visible without letting the timestamp continue
-  counting; preserve the active Rich Presence while playback is paused.
-- [x] Retain the last track and timecode for 60 seconds after SMTC stops or
-  disappears, then clear the Discord activity once.
+- [x] Keep the paused SMTC position and active Rich Presence until playback
+  resumes or the source changes.
+- [x] Clear the Discord activity immediately after SMTC reports Stopped,
+  Unknown, or no eligible session.
 - [x] Repair the optional “Слушать вместе” button and verify its HTTPS target
   and Discord acceptance.
 - [x] Add a tray-menu GitHub item that opens the SonicYard source repository.
@@ -93,7 +93,7 @@
 
 ## Fifth review: paused progress and Yandex-only metadata
 - [x] Reproduce the supplied paused layout in Discord and verify the activity
-  text, cover and lack of an application-runtime line. The first live capture
+  text, cover and lack of an application-runtime line. The live capture
   exposed a timestamp that drifted while paused.
 - [x] Cache the first paused position per track and hold it until playback
   resumes, the track changes, or the SMTC session disappears.
@@ -105,6 +105,12 @@
   being selected; document the browser-tab limitation.
 - [x] Add focused tests for frozen position, reset conditions, timestamp
   refresh, immediate clear, source filtering and cover-cache track changes.
-- [ ] Run formatting, Clippy, tests, audit, deny and Windows release CI; install
-  that build and verify the frozen timecode, cover retention, resume and clear
-  behavior against live Discord/Yandex, then record results in README and AUDIT.
+- [x] Run formatting, Clippy, tests, audit, deny and Windows release CI; install
+  that build, confirm the paused track, artwork upload and re-opened activity
+  time, and record results in README and AUDIT. Latest run:
+  `50834586823` (29 tests passed); paused 30-second runtime measurement is
+  recorded in `AUDIT.md`.
+- [ ] Find a supported way for an already-open Discord activity card to apply
+  the refreshed paused timestamps. Live RPC updates and a fixed SMTC position
+  did not stop the open card's displayed time from advancing; do not claim this
+  UI behavior is fixed without a successful client test.
