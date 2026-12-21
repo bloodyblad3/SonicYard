@@ -58,7 +58,7 @@ impl crate::source::PlaybackSource for SmtcSource {
         };
 
         let timeline = session.GetTimelineProperties()?;
-        let duration = ticks_to_duration(timeline.EndTime.Duration);
+        let duration = ticks_to_duration(timeline.EndTime()?.Duration);
         let duration = (duration > Duration::ZERO).then_some(duration);
 
         Ok(Some(Playback {
@@ -68,7 +68,7 @@ impl crate::source::PlaybackSource for SmtcSource {
                 cover_url: None,
             },
             state: playback_state(session.GetPlaybackInfo()?.PlaybackStatus()?),
-            position: ticks_to_duration(timeline.Position.Duration),
+            position: ticks_to_duration(timeline.Position()?.Duration),
             duration,
             source_id: session.SourceAppUserModelId()?.to_string_lossy(),
         }))
