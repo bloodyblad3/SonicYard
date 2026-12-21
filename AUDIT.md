@@ -9,8 +9,13 @@
   play/pause state changes. The first state, including no playback, is now
   published once. No Yandex API or external image request is made.
 - Runtime testing found the SMTC app identity `Яндекс Музыка.exe`; the previous
-  English-only `yandex` filter excluded it. The default matcher now recognizes
-  the Russian alias.
+  English-only `yandex` filter excluded it. The default matcher recognizes the
+  Russian alias. The updated adapter checks the current session first and then
+  scans other SMTC sessions, preferring a matching Playing session.
+- The Discord activity name is now `artist — track`; the title and artist
+  remain in the `details` and `state` fields. The IPC response verifies payload
+  acceptance, but visual rendering of the changed name needs a client check.
+- A named Windows mutex now prevents multiple SonicYard tray processes.
 - SMTC's thumbnail is a stream, not a public URL. Per-track cover publication
   is not implemented. Track IDs are also unavailable from the selected source.
 - Browser media identity is process-level; separate tabs cannot be reliably
@@ -24,6 +29,9 @@
 - CI run `50801930968` passed `cargo fmt --all -- --check`,
   `cargo clippy --all-targets -- -D warnings`, and `cargo test --all-targets`
   (11 tests passed).
+- Branch CI run `50805309614` passed format, Clippy, tests (11 passed),
+  `cargo audit`, `cargo deny check`, and the Windows release build. The release
+  executable measured 914,432 bytes.
 - CI run `50797433053` passed `cargo audit`; its 48-crate lockfile scan
   reported no known vulnerabilities.
 - `cargo deny check` passed advisory, ban, license, and source checks. It warns
@@ -32,8 +40,9 @@
   license expression and is excluded from dependency license checks.
 - `deny.toml` allows only the encountered Apache-2.0, MIT, and Unicode-3.0
   licenses; unknown sources are denied.
-- Windows release build passed. `target/release/sonicyard.exe` measured
-  911,360 bytes (about 890 KiB). This is file size, not a `cargo bloat` report.
+- Previous Windows release build measured 911,360 bytes (about 890 KiB); the
+  latest branch build is 914,432 bytes. These are file sizes, not a
+  `cargo bloat` report.
 
 ## Runtime measurements
 
@@ -41,6 +50,7 @@
 |---|---:|---:|
 | No active playback | Not measured | Not measured |
 | Yandex playback, 30-second sample | 13.65–13.76 MiB working set | 0.0156 CPU-seconds total; 0.0043% of total logical-processor capacity |
+| Latest branch build, 30-second sample | 14.28 MiB working set | 0.0000 CPU-seconds observed |
 
 Measurement was taken on the current Windows host while the Yandex Music SMTC
 session reported `Playing`. The app logged a successful publish; Discord IPC
@@ -48,6 +58,12 @@ returned `READY` and accepted `SET_ACTIVITY` without an error. This verifies
 the RPC exchange, not a visual screenshot of the Discord client. The no-playback
 sample was not taken to avoid interrupting user playback. CPU percentage is
 normalized by the host's logical processor count.
+
+The latest-build sample was taken after its log reported a successful current
+playback publish; the exact SMTC state (`Playing` versus `Paused`) was not
+recorded concurrently. Windows reported no process CPU-time increase during
+that 30-second sample, so treat it as below the accounting resolution rather
+than proof of zero CPU use. No idle-state sample was taken.
 
 ## Discord and link constraints
 
@@ -72,6 +88,26 @@ normalized by the host's logical processor count.
   AUTHORIZE/AUTHENTICATE commands. SonicYard currently sends the IPC handshake
   and SET_ACTIVITY only; real-client authorization and tester eligibility have
   not been verified and may block use.
+
+## Cover research: [FozerG/WinYandexMusicRPC](https://github.com/FozerG/WinYandexMusicRPC)
+
+- The reference first searches Yandex Music by title/artist, chooses a
+  metadata-matching result, and uses `og_image` or `cover_uri`, expanding the
+  image path to a 400x400 rendition. It caches metadata and cover lookups.
+- Its fallback reads the SMTC thumbnail stream, normalizes it to JPEG at up to
+  512 pixels, then uploads it to short-lived public image hosts (including
+  `imgdb.io`, `Uguu`, and `Img4.you`). It uses bounded caching and avoids
+  duplicate in-flight uploads. This can make Discord display dynamic art, but
+  it transmits the user's currently playing artwork to external services.
+- SonicYard's request to `https://api.music.yandex.net/search` returned HTTP
+  451 in this environment. The Yandex web search page returned HTTP 200, but
+  its returned HTML did not expose a matching result's cover metadata.
+- Neither the direct catalog path nor the reference's third-party upload path
+  is enabled. The first is not currently verifiable here; the second requires
+  explicit user opt-in because it discloses image bytes to external hosts.
+- The reference can resolve a candidate track by search, but this does not
+  prove an exact match for every title/artist pair. SonicYard retains its HTTPS
+  search link until a reliable track ID is available.
 
 Research references: [SMTC manager](https://learn.microsoft.com/en-us/uwp/api/windows.media.control.globalsystemmediatransportcontrolssessionmanager),
 [SMTC media properties](https://learn.microsoft.com/en-us/uwp/api/windows.media.control.globalsystemmediatransportcontrolssession.trygetmediapropertiesasync),
