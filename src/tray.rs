@@ -10,15 +10,15 @@ use windows::{
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             Shell::{
-                Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE,
-                NOTIFYICONDATAW,
+                ShellExecuteW, Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD,
+                NIM_DELETE, NOTIFYICONDATAW,
             },
             WindowsAndMessaging::{
                 AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
                 DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW, LoadCursorW, LoadIconW,
                 PostQuitMessage, RegisterClassW, SetForegroundWindow, TrackPopupMenu,
-                TranslateMessage, MF_STRING, MSG, TPM_RIGHTBUTTON, WINDOW_EX_STYLE, WINDOW_STYLE,
-                WM_APP, WM_COMMAND, WM_DESTROY, WM_RBUTTONUP, WNDCLASSW,
+                TranslateMessage, MF_STRING, MSG, SW_SHOWNORMAL, TPM_RIGHTBUTTON, WINDOW_EX_STYLE,
+                WINDOW_STYLE, WM_APP, WM_COMMAND, WM_DESTROY, WM_RBUTTONUP, WNDCLASSW,
             },
         },
     },
@@ -26,6 +26,7 @@ use windows::{
 
 const TRAY_MESSAGE: u32 = WM_APP + 1;
 const EXIT_COMMAND: usize = 1;
+const GITHUB_COMMAND: usize = 2;
 
 pub fn run(stopping: Arc<AtomicBool>) -> Result<()> {
     let instance = unsafe { GetModuleHandleW(None)? };
@@ -139,6 +140,25 @@ unsafe extern "system" fn window_proc(
             }
             LRESULT(0)
         }
+        WM_COMMAND if wparam.0 & 0xffff == GITHUB_COMMAND => {
+            let result = unsafe {
+                ShellExecuteW(
+                    None,
+                    w!("open"),
+                    w!("https://github.com/bloodyblad3/SonicYard"),
+                    PCWSTR::null(),
+                    PCWSTR::null(),
+                    SW_SHOWNORMAL,
+                )
+            };
+            if result.0 as usize <= 32 {
+                tracing::error!(
+                    code = result.0 as usize,
+                    "could not open the SonicYard repository"
+                );
+            }
+            LRESULT(0)
+        }
         WM_DESTROY => {
             unsafe {
                 PostQuitMessage(0);
@@ -155,12 +175,15 @@ unsafe fn show_menu(hwnd: HWND) -> Result<()> {
         GetCursorPos(&mut point)?;
     }
     let menu = unsafe { CreatePopupMenu()? };
-    let label: PCWSTR = w!("Exit");
-    if let Err(error) = unsafe { AppendMenuW(menu, MF_STRING, EXIT_COMMAND, label) } {
-        if let Err(cleanup_error) = unsafe { DestroyMenu(menu) } {
-            tracing::warn!(%cleanup_error, "could not destroy tray menu after menu item creation failed");
+    let items = [(GITHUB_COMMAND, w!("GitHub")), (EXIT_COMMAND, w!("Exit"))];
+    for (command, label) in items {
+        let label: PCWSTR = label;
+        if let Err(error) = unsafe { AppendMenuW(menu, MF_STRING, command, label) } {
+            if let Err(cleanup_error) = unsafe { DestroyMenu(menu) } {
+                tracing::warn!(%cleanup_error, "could not destroy tray menu after menu item creation failed");
+            }
+            return Err(error);
         }
-        return Err(error);
     }
     unsafe {
         if !SetForegroundWindow(hwnd).as_bool() {
