@@ -27,11 +27,18 @@ use windows::{
 const TRAY_MESSAGE: u32 = WM_APP + 1;
 const EXIT_COMMAND: usize = 1;
 const GITHUB_COMMAND: usize = 2;
+const TRAY_ICON_RESOURCE: usize = 2;
 
 pub fn run(stopping: Arc<AtomicBool>) -> Result<()> {
     let instance = unsafe { GetModuleHandleW(None)? };
     let class_name = w!("SonicYardHiddenWindow");
     let cursor = unsafe { LoadCursorW(None, windows::Win32::UI::WindowsAndMessaging::IDC_ARROW)? };
+    let icon = unsafe {
+        LoadIconW(
+            Some(instance.into()),
+            PCWSTR(TRAY_ICON_RESOURCE as *const u16),
+        )?
+    };
     let window_class = WNDCLASSW {
         lpfnWndProc: Some(window_proc),
         hInstance: instance.into(),
@@ -57,12 +64,6 @@ pub fn run(stopping: Arc<AtomicBool>) -> Result<()> {
             None,
             Some(instance.into()),
             None,
-        )?
-    };
-    let icon = unsafe {
-        LoadIconW(
-            None,
-            windows::Win32::UI::WindowsAndMessaging::IDI_APPLICATION,
         )?
     };
     let mut data = NOTIFYICONDATAW {
