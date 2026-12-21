@@ -328,10 +328,6 @@ mod tests {
             "https://imgdb.io/abc.jpg"
         );
         playback.track.cover_url = None;
-        assert!(
-            activity_payload(&playback, false)
-                .get("assets")
-                .is_none()
-        );
+        assert!(activity_payload(&playback, false).get("assets").is_none());
     }
 }

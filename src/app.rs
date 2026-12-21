@@ -154,11 +154,7 @@ impl Drop for InstanceGuard {
     }
 }
 
-fn monitor_loop(
-    config: Config,
-    stopping: Arc<AtomicBool>,
-    cover_worker: Option<CoverWorker>,
-) {
+fn monitor_loop(config: Config, stopping: Arc<AtomicBool>, cover_worker: Option<CoverWorker>) {
     let source = SmtcSource;
     let mut publisher = DiscordIpc::new(config.application_id, config.share_button);
     let mut last_key = None;
@@ -173,11 +169,7 @@ fn monitor_loop(
             Ok(mut playback) => {
                 if let Some(worker) = &cover_worker {
                     let current_key = playback.as_ref().map(|item| {
-                        CoverKey::new(
-                            &item.source_id,
-                            &item.track.artist,
-                            &item.track.title,
-                        )
+                        CoverKey::new(&item.source_id, &item.track.artist, &item.track.title)
                     });
                     if current_key != cover_key {
                         cover_key = current_key;

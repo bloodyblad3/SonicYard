@@ -134,7 +134,10 @@ impl CoverUploader for ImgDbUploader {
                 &format!("multipart/form-data; boundary={boundary}"),
             )
             .set("Accept", "application/json")
-            .set("User-Agent", concat!("SonicYard/", env!("CARGO_PKG_VERSION")))
+            .set(
+                "User-Agent",
+                concat!("SonicYard/", env!("CARGO_PKG_VERSION")),
+            )
             .send_bytes(&body)
             .map_err(|error| format!("imgdb.io upload failed: {error}"))?;
 
@@ -150,8 +153,7 @@ impl CoverUploader for ImgDbUploader {
 
         let payload: Value = serde_json::from_slice(&response_body)
             .map_err(|error| format!("invalid imgdb.io response: {error}"))?;
-        parse_imgdb_response(&payload, unix_time())
-            .map_err(|error| error.to_string())
+        parse_imgdb_response(&payload, unix_time()).map_err(|error| error.to_string())
     }
 }
 
