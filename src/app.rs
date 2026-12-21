@@ -444,30 +444,40 @@ mod tests {
         let mut playing = playback();
 
         assert_eq!(
-            tracker.update(Some(playing.clone())).map(|item| item.position),
+            tracker
+                .update(Some(playing.clone()))
+                .map(|item| item.position),
             Some(Duration::from_secs(5))
         );
         playing.state = PlaybackState::Paused;
         playing.position = Duration::from_secs(6);
         assert_eq!(
-            tracker.update(Some(playing.clone())).map(|item| item.position),
+            tracker
+                .update(Some(playing.clone()))
+                .map(|item| item.position),
             Some(Duration::from_secs(6))
         );
         playing.position = Duration::from_secs(10);
         assert_eq!(
-            tracker.update(Some(playing.clone())).map(|item| item.position),
+            tracker
+                .update(Some(playing.clone()))
+                .map(|item| item.position),
             Some(Duration::from_secs(6))
         );
         playing.state = PlaybackState::Playing;
         playing.position = Duration::from_secs(12);
         assert_eq!(
-            tracker.update(Some(playing.clone())).map(|item| item.position),
+            tracker
+                .update(Some(playing.clone()))
+                .map(|item| item.position),
             Some(Duration::from_secs(12))
         );
         playing.state = PlaybackState::Paused;
         playing.position = Duration::from_secs(13);
         assert_eq!(
-            tracker.update(Some(playing.clone())).map(|item| item.position),
+            tracker
+                .update(Some(playing.clone()))
+                .map(|item| item.position),
             Some(Duration::from_secs(13))
         );
         playing.track.title = "Next song".to_owned();
