@@ -6,7 +6,11 @@
   `PresencePublisher`, app coordinator and Win32 tray/message loop.
 - The domain has no platform, Discord or Yandex dependencies.
 - Polling is 1.5 seconds; Discord IPC is updated only when track identity or
-  play/pause state changes. No Yandex API or external image request is made.
+  play/pause state changes. The first state, including no playback, is now
+  published once. No Yandex API or external image request is made.
+- Runtime testing found the SMTC app identity `Яндекс Музыка.exe`; the previous
+  English-only `yandex` filter excluded it. The default matcher now recognizes
+  the Russian alias.
 - SMTC's thumbnail is a stream, not a public URL. Per-track cover publication
   is not implemented. Track IDs are also unavailable from the selected source.
 - Browser media identity is process-level; separate tabs cannot be reliably
@@ -17,9 +21,9 @@
 
 - Local `cargo`, `rustc`, and `rustup` were not available in the environment.
   Windows GitHub Actions is the validation environment.
-- CI run `50793833117` passed `cargo fmt --all -- --check`,
+- CI run `50801930968` passed `cargo fmt --all -- --check`,
   `cargo clippy --all-targets -- -D warnings`, and `cargo test --all-targets`
-  (9 tests passed).
+  (11 tests passed).
 - CI run `50797433053` passed `cargo audit`; its 48-crate lockfile scan
   reported no known vulnerabilities.
 - `cargo deny check` passed advisory, ban, license, and source checks. It warns
@@ -29,17 +33,21 @@
 - `deny.toml` allows only the encountered Apache-2.0, MIT, and Unicode-3.0
   licenses; unknown sources are denied.
 - Windows release build passed. `target/release/sonicyard.exe` measured
-  912,384 bytes (about 891 KiB). This is file size, not a `cargo bloat` report.
+  911,360 bytes (about 890 KiB). This is file size, not a `cargo bloat` report.
 
 ## Runtime measurements
 
 | State | RAM | CPU |
 |---|---:|---:|
-| Idle | Not measured | Not measured |
-| Yandex playback | Not measured | Not measured |
+| No active playback | Not measured | Not measured |
+| Yandex playback, 30-second sample | 13.65–13.76 MiB working set | 0.0156 CPU-seconds total; 0.0043% of total logical-processor capacity |
 
-No measured performance claim is made. Runtime measurement requires a Windows
-host with Rust, Discord, and a Yandex Music SMTC session.
+Measurement was taken on the current Windows host while the Yandex Music SMTC
+session reported `Playing`. The app logged a successful publish; Discord IPC
+returned `READY` and accepted `SET_ACTIVITY` without an error. This verifies
+the RPC exchange, not a visual screenshot of the Discord client. The no-playback
+sample was not taken to avoid interrupting user playback. CPU percentage is
+normalized by the host's logical processor count.
 
 ## Discord and link constraints
 
@@ -82,4 +90,6 @@ Research references: [SMTC manager](https://learn.microsoft.com/en-us/uwp/api/wi
 | `thiserror` | Typed library errors | Avoids opaque strings at adapter boundaries. |
 | `anyhow` | Executable setup and startup errors | Kept outside library APIs. |
 
-Resolved versions, dependency graph size, and license scan remain pending CI.
+`Cargo.lock` records resolved versions. The license and source checks completed
+in the CI run above; binary-size measurement is not a dependency-graph or
+`cargo bloat` measurement.
