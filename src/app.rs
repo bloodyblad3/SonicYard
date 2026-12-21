@@ -317,6 +317,13 @@ fn publish_if_changed(
 
     match publisher.publish(playback) {
         Ok(()) => {
+            debug!(
+                state = ?playback.map(|item| item.state),
+                position_ms = playback.map(|item| item.position.as_millis()),
+                changed,
+                paused_refresh_due,
+                "sent Discord Rich Presence update"
+            );
             if changed {
                 if key.is_some() {
                     info!("published current playback to Discord");
