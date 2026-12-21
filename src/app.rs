@@ -1,7 +1,7 @@
 use std::{
     sync::{
-        Arc,
         atomic::{AtomicBool, Ordering},
+        Arc,
     },
     thread,
     time::{Duration, Instant},
@@ -22,12 +22,14 @@ const RETRY_INTERVAL: Duration = Duration::from_secs(5);
 pub struct Config {
     pub application_id: String,
     pub source_match: String,
+    pub share_button: bool,
 }
 
 impl Config {
     pub fn from_args(args: impl IntoIterator<Item = String>) -> anyhow::Result<Self> {
         let mut application_id = std::env::var("SONICYARD_DISCORD_APP_ID").ok();
         let mut source_match = "yandex".to_owned();
+        let mut share_button = false;
         let mut args = args.into_iter();
 
         while let Some(argument) = args.next() {
@@ -43,9 +45,10 @@ impl Config {
                         .next()
                         .ok_or_else(|| anyhow::anyhow!("--source-match needs a value"))?;
                 }
+                "--share-button" => share_button = true,
                 "--help" | "-h" => {
                     anyhow::bail!(
-                        "usage: sonicyard --discord-app-id ID [--source-match TEXT]\n\
+                        "usage: sonicyard --discord-app-id ID [--source-match TEXT] [--share-button]\n\
                          Alternatively set SONICYARD_DISCORD_APP_ID. \
                          Browser sessions can be selected with --source-match."
                     );
@@ -65,6 +68,7 @@ impl Config {
         Ok(Self {
             application_id,
             source_match,
+            share_button,
         })
     }
 }
@@ -87,7 +91,7 @@ pub fn run(config: Config) -> anyhow::Result<()> {
 
 fn monitor_loop(config: Config, stopping: Arc<AtomicBool>) {
     let source = SmtcSource;
-    let mut publisher = DiscordIpc::new(config.application_id);
+    let mut publisher = DiscordIpc::new(config.application_id, config.share_button);
     let mut last_key = None;
     let mut last_attempt = None;
 
@@ -164,9 +168,8 @@ mod tests {
 
     impl PresencePublisher for MockPublisher {
         fn publish(&mut self, playback: Option<&Playback>) -> Result<(), PresenceError> {
-            self.updates.push(
-                playback.map(|item| (item.track.artist.clone(), item.track.title.clone())),
-            );
+            self.updates
+                .push(playback.map(|item| (item.track.artist.clone(), item.track.title.clone())));
             Ok(())
         }
     }

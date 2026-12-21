@@ -4,12 +4,14 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use crate::domain::{Playback, PlaybackState};
 
 const MAX_RPC_FRAME_BYTES: u32 = 1_048_576;
 const MAX_TEXT_CHARS: usize = 128;
+const MAX_BUTTON_LABEL_CHARS: usize = 32;
+const MAX_ENCODED_QUERY_BYTES: usize = 400;
 
 #[derive(Debug, thiserror::Error)]
 pub enum PresenceError {
@@ -27,13 +29,15 @@ pub trait PresencePublisher {
 
 pub struct DiscordIpc {
     application_id: String,
+    share_button: bool,
     pipe: Option<File>,
 }
 
 impl DiscordIpc {
-    pub fn new(application_id: String) -> Self {
+    pub fn new(application_id: String, share_button: bool) -> Self {
         Self {
             application_id,
+            share_button,
             pipe: None,
         }
     }
@@ -50,8 +54,7 @@ impl DiscordIpc {
                     });
                     write_frame(&mut pipe, 0, &serde_json::to_vec(&handshake)?)?;
                     let (opcode, response) = read_frame(&mut pipe)?;
-                    if opcode != 1 || response.get("evt").and_then(Value::as_str) != Some("READY")
-                    {
+                    if opcode != 1 || response.get("evt").and_then(Value::as_str) != Some("READY") {
                         return Err(PresenceError::Protocol(
                             "expected READY after handshake".to_owned(),
                         ));
@@ -71,7 +74,7 @@ impl DiscordIpc {
         if self.pipe.is_none() {
             self.pipe = Some(self.connect()?);
         }
-        let activity = playback.map(activity_payload);
+        let activity = playback.map(|item| activity_payload(item, self.share_button));
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or(Duration::ZERO)
@@ -122,7 +125,7 @@ impl PresencePublisher for DiscordIpc {
     }
 }
 
-fn activity_payload(playback: &Playback) -> Value {
+fn activity_payload(playback: &Playback, share_button: bool) -> Value {
     let mut activity = json!({
         "type": 2,
         "details": truncate(&playback.track.title, MAX_TEXT_CHARS),
@@ -143,13 +146,20 @@ fn activity_payload(playback: &Playback) -> Value {
         activity["timestamps"] = timestamps;
     }
 
+    if share_button {
+        let query = format!("{} {}", playback.track.artist, playback.track.title);
+        activity["buttons"] = json!([{
+            "label": truncate("Слушать вместе", MAX_BUTTON_LABEL_CHARS),
+            "url": yandex_search_url(&query)
+        }]);
+    }
+
     activity
 }
 
 fn write_frame<W: Write>(writer: &mut W, opcode: u32, payload: &[u8]) -> io::Result<()> {
-    let length = u32::try_from(payload.len()).map_err(|_| {
-        io::Error::new(io::ErrorKind::InvalidInput, "RPC frame exceeds u32 length")
-    })?;
+    let length = u32::try_from(payload.len())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "RPC frame exceeds u32 length"))?;
     if length > MAX_RPC_FRAME_BYTES {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -182,6 +192,27 @@ fn truncate(value: &str, max_chars: usize) -> String {
     value.chars().take(max_chars).collect()
 }
 
+fn yandex_search_url(query: &str) -> String {
+    let mut encoded = String::new();
+    for character in query.chars() {
+        let encoded_character = character
+            .to_string()
+            .bytes()
+            .map(|byte| match byte {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                    (byte as char).to_string()
+                }
+                _ => format!("%{byte:02X}"),
+            })
+            .collect::<String>();
+        if encoded.len() + encoded_character.len() > MAX_ENCODED_QUERY_BYTES {
+            break;
+        }
+        encoded.push_str(&encoded_character);
+    }
+    format!("https://music.yandex.ru/search?text={encoded}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -212,5 +243,44 @@ mod tests {
     #[test]
     fn text_is_truncated_by_characters_not_utf8_bytes() {
         assert_eq!(truncate("Ё".repeat(130).as_str(), 128).chars().count(), 128);
+    }
+
+    #[test]
+    fn optional_button_uses_a_bounded_https_search_link() {
+        let playback = Playback {
+            track: crate::domain::Track {
+                title: "Название".to_owned(),
+                artist: "Исполнитель".to_owned(),
+                cover_url: None,
+            },
+            state: PlaybackState::Playing,
+            position: Duration::from_secs(5),
+            duration: Some(Duration::from_secs(60)),
+            source_id: "YandexMusic".to_owned(),
+        };
+
+        let without_button = activity_payload(&playback, false);
+        let with_button = activity_payload(&playback, true);
+
+        assert!(without_button.get("buttons").is_none());
+        assert_eq!(
+            with_button["buttons"][0]["url"],
+            "https://music.yandex.ru/search?text=%D0%98%D1%81%D0%BF%D0%BE%D0%BB%D0%BD%D0%B8%D1%82%D0%B5%D0%BB%D1%8C%20%D0%9D%D0%B0%D0%B7%D0%B2%D0%B0%D0%BD%D0%B8%D0%B5"
+        );
+        assert!(
+            with_button["buttons"][0]["label"]
+                .as_str()
+                .expect("button label")
+                .chars()
+                .count()
+                <= MAX_BUTTON_LABEL_CHARS
+        );
+    }
+
+    #[test]
+    fn search_url_bounds_long_encoded_queries() {
+        let url = yandex_search_url(&"Ё".repeat(500));
+
+        assert!(url.len() <= "https://music.yandex.ru/search?text=".len() + MAX_ENCODED_QUERY_BYTES);
     }
 }
