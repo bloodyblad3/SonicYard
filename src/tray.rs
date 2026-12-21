@@ -20,10 +20,10 @@ use windows::{
             WindowsAndMessaging::{
                 AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
                 DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW, LoadCursorW, LoadIconW,
-                MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW, SetForegroundWindow,
-                TrackPopupMenu, TranslateMessage, MB_ICONERROR, MB_OK, MF_CHECKED, MF_STRING, MSG,
-                SW_SHOWNORMAL, TPM_RIGHTBUTTON, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_COMMAND,
-                WM_DESTROY, WM_NULL, WM_RBUTTONUP, WNDCLASSW,
+                MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
+                SetForegroundWindow, TrackPopupMenu, TranslateMessage, HICON, MB_ICONERROR, MB_OK,
+                MF_CHECKED, MF_STRING, MSG, SW_SHOWNORMAL, TPM_RIGHTBUTTON, WINDOW_EX_STYLE,
+                WINDOW_STYLE, WM_APP, WM_COMMAND, WM_DESTROY, WM_NULL, WM_RBUTTONUP, WNDCLASSW,
             },
         },
     },
@@ -32,9 +32,12 @@ use windows::{
 const TRAY_MESSAGE: u32 = WM_APP + 1;
 const EXIT_COMMAND: usize = 1;
 const GITHUB_COMMAND: usize = 2;
-const TRAY_ICON_RESOURCE: usize = 2;
+const LIGHT_TRAY_ICON_RESOURCE: usize = 1;
+const DARK_TRAY_ICON_RESOURCE: usize = 2;
 const AUTOSTART_COMMAND_ID: usize = 3;
 static AUTOSTART_COMMAND_LINE: OnceLock<String> = OnceLock::new();
+static TASKBAR_CREATED: OnceLock<u32> = OnceLock::new();
+static TRAY_ICON: OnceLock<usize> = OnceLock::new();
 
 #[derive(Debug, Error)]
 pub enum TrayError {
@@ -65,13 +68,19 @@ pub fn run(
 
     let instance = unsafe { GetModuleHandleW(None)? };
     let class_name = w!("SonicYardHiddenWindow");
+    let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
+    if taskbar_created == 0 {
+        return Err(Error::from_win32().into());
+    }
+    TASKBAR_CREATED
+        .set(taskbar_created)
+        .map_err(|_| TrayError::CommandAlreadyInitialized)?;
     let cursor = unsafe { LoadCursorW(None, windows::Win32::UI::WindowsAndMessaging::IDC_ARROW)? };
-    let icon = unsafe {
-        LoadIconW(
-            Some(instance.into()),
-            PCWSTR(TRAY_ICON_RESOURCE as *const u16),
-        )?
-    };
+    let resource_id = tray_icon_resource();
+    let icon = unsafe { LoadIconW(Some(instance.into()), PCWSTR(resource_id as *const u16))? };
+    TRAY_ICON
+        .set(icon.0 as usize)
+        .map_err(|_| TrayError::CommandAlreadyInitialized)?;
     let window_class = WNDCLASSW {
         lpfnWndProc: Some(window_proc),
         hInstance: instance.into(),
@@ -99,17 +108,7 @@ pub fn run(
             None,
         )?
     };
-    let mut data = NOTIFYICONDATAW {
-        cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
-        hWnd: hwnd,
-        uID: 1,
-        uFlags: NIF_ICON | NIF_MESSAGE | NIF_TIP,
-        uCallbackMessage: TRAY_MESSAGE,
-        hIcon: icon,
-        ..Default::default()
-    };
-    let tooltip = "SonicYard".encode_utf16().collect::<Vec<_>>();
-    data.szTip[..tooltip.len()].copy_from_slice(&tooltip);
+    let data = notify_icon_data(hwnd, icon);
     if !unsafe { Shell_NotifyIconW(NIM_ADD, &data) }.as_bool() {
         let error = Error::from_win32();
         if let Err(error) = unsafe { DestroyWindow(hwnd) } {
@@ -162,6 +161,17 @@ unsafe extern "system" fn window_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     match message {
+        message if TASKBAR_CREATED.get() == Some(&message) => {
+            if let Some(icon) = TRAY_ICON.get() {
+                let data = notify_icon_data(hwnd, HICON(*icon as _));
+                if !unsafe { Shell_NotifyIconW(NIM_ADD, &data) }.as_bool() {
+                    tracing::error!(
+                        "could not restore tray icon after the notification area restarted"
+                    );
+                }
+            }
+            LRESULT(0)
+        }
         TRAY_MESSAGE if lparam.0 as u32 == WM_RBUTTONUP => {
             if let Err(error) = unsafe { show_menu(hwnd) } {
                 tracing::error!(%error, "could not open tray menu");
@@ -208,6 +218,33 @@ unsafe extern "system" fn window_proc(
         }
         _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
     }
+}
+
+fn tray_icon_resource() -> usize {
+    use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+
+    let personalize = RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
+    match personalize.and_then(|key| key.get_value::<u32, _>("SystemUsesLightTheme")) {
+        Ok(0) => DARK_TRAY_ICON_RESOURCE,
+        Ok(_) | Err(_) => LIGHT_TRAY_ICON_RESOURCE,
+    }
+}
+
+fn notify_icon_data(hwnd: HWND, icon: HICON) -> NOTIFYICONDATAW {
+    let mut data = NOTIFYICONDATAW {
+        cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: hwnd,
+        uID: 1,
+        uFlags: NIF_ICON | NIF_MESSAGE | NIF_TIP,
+        uCallbackMessage: TRAY_MESSAGE,
+        hIcon: icon,
+        ..Default::default()
+    };
+    for (slot, unit) in data.szTip.iter_mut().zip("SonicYard".encode_utf16()) {
+        *slot = unit;
+    }
+    data
 }
 
 unsafe fn show_menu(hwnd: HWND) -> std::result::Result<(), TrayError> {

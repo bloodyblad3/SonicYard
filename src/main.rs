@@ -1,3 +1,5 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 #[cfg(windows)]
 fn main() -> anyhow::Result<()> {
     use tracing_subscriber::EnvFilter;
