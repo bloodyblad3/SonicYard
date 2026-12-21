@@ -1,6 +1,6 @@
 use std::{
     io::{Read, Write},
-    sync::mpsc::{self, Receiver, SyncSender, TryRecvError},
+    sync::mpsc::{self, Receiver, SyncSender},
     thread::{self, JoinHandle},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -88,10 +88,7 @@ impl CoverWorker {
     }
 
     pub fn try_result(&self) -> Option<CoverResult> {
-        match self.results.try_recv() {
-            Ok(result) => Some(result),
-            Err(TryRecvError::Empty | TryRecvError::Disconnected) => None,
-        }
+        self.results.try_recv().ok()
     }
 }
 
@@ -112,6 +109,12 @@ pub struct ImgDbUploader {
 
 impl ImgDbUploader {
     pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+impl Default for ImgDbUploader {
+    fn default() -> Self {
         let agent = ureq::AgentBuilder::new()
             .https_only(true)
             .redirects(0)

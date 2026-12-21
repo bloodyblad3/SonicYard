@@ -25,6 +25,7 @@ use crate::{
 
 const SAMPLE_INTERVAL: Duration = Duration::from_millis(1_500);
 const RETRY_INTERVAL: Duration = Duration::from_secs(5);
+type PresenceKey = Option<(String, String, String, PlaybackState, Option<String>)>;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
@@ -217,7 +218,7 @@ fn monitor_loop(config: Config, stopping: Arc<AtomicBool>, cover_worker: Option<
 fn publish_if_changed(
     publisher: &mut impl PresencePublisher,
     playback: Option<&Playback>,
-    last_key: &mut Option<Option<(String, String, String, PlaybackState, Option<String>)>>,
+    last_key: &mut Option<PresenceKey>,
     last_attempt: &mut Option<Instant>,
 ) {
     let key = playback.map(|item| {
