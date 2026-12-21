@@ -42,6 +42,12 @@ jobs:
         run: |
           $binary = Get-Item target/release/sonicyard.exe
           Write-Host "Release binary size: $($binary.Length) bytes"
+      - name: Upload Windows release binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: sonicyard-windows-x64
+          path: target/release/sonicyard.exe
+          if-no-files-found: error
       - name: Preserve lockfile for the local checkout
         if: always()
         uses: actions/upload-artifact@v4
