@@ -1,11 +1,11 @@
 use std::time::Duration;
 
 use windows::{
+    core::HSTRING,
     Media::Control::{
         GlobalSystemMediaTransportControlsSessionManager,
         GlobalSystemMediaTransportControlsSessionPlaybackStatus,
     },
-    core::HSTRING,
 };
 
 use crate::domain::{Playback, PlaybackState, Track};
