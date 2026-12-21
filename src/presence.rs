@@ -180,7 +180,10 @@ fn activity_payload_at(
         activity["assets"] = json!({ "large_image": cover_url });
     }
 
-    if matches!(playback.state, PlaybackState::Playing | PlaybackState::Paused) {
+    if matches!(
+        playback.state,
+        PlaybackState::Playing | PlaybackState::Paused
+    ) {
         let position_ms = playback.position.as_millis();
         let start = now_ms.saturating_sub(position_ms);
         let mut timestamps = json!({ "start": start });

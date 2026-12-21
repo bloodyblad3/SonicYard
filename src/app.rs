@@ -334,8 +334,7 @@ mod tests {
 
     #[test]
     fn generic_browser_source_override_is_rejected() {
-        let args =
-            ["--discord-app-id", "123", "--source-match", "chrome.exe"].map(str::to_owned);
+        let args = ["--discord-app-id", "123", "--source-match", "chrome.exe"].map(str::to_owned);
 
         assert!(matches!(
             Config::from_args(args),
