@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 use windows::{
     core::w,
     Win32::{
@@ -181,7 +181,21 @@ fn monitor_loop(config: Config, stopping: Arc<AtomicBool>, cover_worker: Option<
                 None
             }
         };
+        if let Some(item) = &observed {
+            debug!(
+                state = ?item.state,
+                position_ms = item.position.as_millis(),
+                "sampled Yandex Music SMTC playback"
+            );
+        }
         let mut playback = paused_position.update(observed);
+        if let Some(item) = &playback {
+            debug!(
+                state = ?item.state,
+                position_ms = item.position.as_millis(),
+                "using playback position for Discord presence"
+            );
+        }
 
         if let Some(worker) = &cover_worker {
             let current_key = playback
