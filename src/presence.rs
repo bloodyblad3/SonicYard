@@ -157,12 +157,12 @@ fn activity_payload(playback: &Playback, share_button: bool, include_cover: bool
         PlaybackState::Playing => truncate(&playback.track.artist, MAX_TEXT_CHARS),
         PlaybackState::Paused => state_with_timecode(
             &playback.track.artist,
-            Some("Пауза"),
+            Some("⏸"),
             playback_timecode(playback),
         ),
         PlaybackState::Stopped => state_with_timecode(
             &playback.track.artist,
-            Some("Остановлено"),
+            Some("⏹"),
             playback_timecode(playback),
         ),
         PlaybackState::Unknown => {
@@ -195,6 +195,8 @@ fn activity_payload(playback: &Playback, share_button: bool, include_cover: bool
             timestamps["end"] = json!(start.saturating_add(duration.as_millis()));
         }
         activity["timestamps"] = timestamps;
+    } else {
+        activity["timestamps"] = json!({});
     }
 
     if share_button {
@@ -412,6 +414,32 @@ mod tests {
     }
 
     #[test]
+    fn paused_activity_keeps_the_available_cover() {
+        let playback = Playback {
+            track: crate::domain::Track {
+                title: "Название".to_owned(),
+                artist: "Исполнитель".to_owned(),
+                cover_url: Some("https://imgdb.io/abc.jpg".to_owned()),
+            },
+            state: PlaybackState::Paused,
+            position: Duration::from_secs(83),
+            duration: Some(Duration::from_secs(3_665)),
+            source_id: "YandexMusic".to_owned(),
+        };
+        let activity = activity_payload(&playback, false, true);
+
+        assert_eq!(
+            activity["assets"]["large_image"],
+            "https://imgdb.io/abc.jpg"
+        );
+        assert_eq!(activity["state"], "Исполнитель · ⏸ · 1:23 / 1:01:05");
+        assert!(activity["timestamps"]
+            .as_object()
+            .expect("timestamps object")
+            .is_empty());
+    }
+
+    #[test]
     fn paused_activity_keeps_a_static_timecode_without_running_timestamps() {
         let mut playback = Playback {
             track: crate::domain::Track {
@@ -427,15 +455,39 @@ mod tests {
         let paused = activity_payload(&playback, false, false);
 
         assert_eq!(paused["details"], "Название");
-        assert_eq!(paused["state"], "Исполнитель · Пауза · 1:23 / 1:01:05");
-        assert!(paused.get("timestamps").is_none());
+        assert_eq!(paused["state"], "Исполнитель · ⏸ · 1:23 / 1:01:05");
+        assert!(paused["timestamps"]
+            .as_object()
+            .expect("timestamps object")
+            .is_empty());
 
         playback.state = PlaybackState::Stopped;
         let stopped = activity_payload(&playback, false, false);
-        assert_eq!(
-            stopped["state"],
-            "Исполнитель · Остановлено · 1:23 / 1:01:05"
-        );
+        assert_eq!(stopped["state"], "Исполнитель · ⏹ · 1:23 / 1:01:05");
+        assert!(stopped["timestamps"]
+            .as_object()
+            .expect("timestamps object")
+            .is_empty());
+    }
+
+    #[test]
+    fn playing_activity_keeps_progress_timestamps() {
+        let playback = Playback {
+            track: crate::domain::Track {
+                title: "Название".to_owned(),
+                artist: "Исполнитель".to_owned(),
+                cover_url: None,
+            },
+            state: PlaybackState::Playing,
+            position: Duration::from_secs(83),
+            duration: Some(Duration::from_secs(3_665)),
+            source_id: "YandexMusic".to_owned(),
+        };
+        let timestamps = activity_payload(&playback, false, false)["timestamps"].clone();
+        let start = timestamps["start"].as_u64().expect("start timestamp");
+        let end = timestamps["end"].as_u64().expect("end timestamp");
+
+        assert_eq!(end - start, 3_665_000);
     }
 
     #[test]

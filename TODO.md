@@ -27,7 +27,7 @@
   track resolution is not guaranteed.
 
 ## Performance
-- [x] Measure release binary size in Windows CI (latest branch: 1,382,400 bytes).
+- [x] Measure release binary size in Windows CI (latest branch: 1,381,888 bytes).
 - [x] Measure playback RAM and CPU on a Windows host; results are in
   `AUDIT.md`.
 - [x] Measure RAM and CPU with no active SMTC session; final-release sample is
@@ -74,3 +74,19 @@
 - [x] Add a tray-menu GitHub item that opens the SonicYard source repository.
 - [x] Add focused regression tests, run Windows CI, verify runtime transitions,
   update README and AUDIT, and measure final release size.
+
+## Fourth review: paused timestamp and missing artwork
+- [x] Reproduce the paused RPC fallback and verify Discord accepts an empty
+  `timestamps` object over live IPC. Visual confirmation that the app-runtime
+  timer is absent is still outstanding.
+- [x] Replace the textual pause label with a pause glyph while keeping the
+  frozen position and duration visible.
+- [x] Add regression tests for paused/stopped timestamp clearing and pause-glyph
+  formatting; Windows CI run `50822148137` passed all 27 tests, formatting,
+  Clippy, `cargo audit`, `cargo deny`, and the release build.
+- [x] Deploy the validated release executable with `--share-cover`; confirmed
+  only one SonicYard process is running.
+- [ ] Verify cover retention across pause/resume on a live Yandex track. No
+  Yandex Music process or active SMTC session was available during this run.
+- [ ] Visually verify the paused activity in Discord, including the frozen
+  timecode and absence of an application-runtime timer.
