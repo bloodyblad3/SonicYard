@@ -23,23 +23,28 @@ Windows, Discord, or network access.
 
 SMTC exposes current media properties, playback state and timeline information.
 Its manager also exposes session-change events, but enumerating matching
-sessions every 1.5 seconds keeps this first adapter synchronous and small.
-Discord IPC is local named-pipe I/O, not network polling. Keep the pipe open
-for the lifetime of the app and publish only when track identity, playback
-state, paused/stopped position, or available cover URL changes. Playing
-timestamps render progress without periodic updates. Paused and stopped states
-show a static timecode; the last stopped track is retained for 60 seconds
-before the activity is cleared. A tray menu exposes the repository link and
-Exit.
+sessions every second keeps this first adapter synchronous and small. Discord
+IPC is local named-pipe I/O, not network polling. Keep the pipe open for the
+lifetime of the app and publish on track, state, or cover changes. On the first
+paused sample, cache that track's position and keep it fixed until playback
+resumes, the track changes, or the session disappears. Re-send timestamps once
+per second, rebased to that cached position. Reopening the Discord activity
+card showed the cached position, but an already-open card continued advancing
+its displayed time during live testing. RPC has no documented paused field, and
+a supported way to force an open card to redraw has not been verified. Track
+name, title, and artist remain unchanged during pause. A stopped track or
+missing eligible session clears the activity immediately. A tray menu exposes
+the repository link and Exit.
 
-The adapter checks Windows' current session first, then scans the other SMTC
-sessions for the configured source. Matching sessions are ranked Playing,
-Paused, Unknown, then Stopped so an idle session cannot mask an active one.
-By default the source filter looks for `yandex` and its Russian alias `яндекс`
-in the app identity; this covers localized IDs such as `Яндекс Музыка.exe`.
-`--source-match` can select a browser process, but
-browser-hosted Yandex Music cannot reliably be distinguished from other media
-tabs. A Windows named mutex prevents a second SonicYard tray instance.
+The adapter checks Windows' current session first, then scans other SMTC
+sessions whose app identity contains both `yandex`/`яндекс` and
+`music`/`музык`. Matching sessions are ranked Playing, Paused, Unknown, then
+Stopped so an idle Yandex Music session cannot mask an active one. Generic
+browser process identities are rejected: SMTC does not reveal the originating
+website, so a browser filter could publish YouTube instead of Yandex Music.
+Ordinary browser tabs are therefore not supported; an installed Yandex Music
+app/PWA must expose a Yandex Music-specific app identity. A Windows named mutex
+prevents a second SonicYard tray instance.
 SMTC's thumbnail is a stream, not a public image URL or track ID; the current
 adapter does not publish per-track artwork unless `--share-cover` is explicitly
 enabled. In that mode a dedicated worker reads the thumbnail only for the
@@ -59,9 +64,8 @@ original image bytes are not re-encoded, so embedded metadata is not stripped.
   deprecated localhost WebSocket or a third-party SDK. Discord still needs to
   be running, and an Application ID is required.
 - The activity name is set to `artist — track`; title and artist are also
-  supplied in the separate `details` and `state` fields. Runtime testing
-  confirmed Discord accepted the activity payload and uploaded cover URL;
-  visual rendering in the Discord client still needs confirmation.
+  supplied in the separate `details` and `state` fields. Pause does not add
+  glyphs or timecode text to those fields.
 - Per-track artwork is opt-in. A synchronous `ureq` client using Windows'
   native TLS runs only in the dedicated artwork thread; no image library or
   async runtime is added. Only `imgdb.io` is used to limit external recipients.

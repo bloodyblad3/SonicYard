@@ -15,6 +15,9 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 thiserror = "2"
 tracing = "0.1"
 
+[build-dependencies]
+embed-resource = "3"
+
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.61", features = [
     "Foundation",
@@ -30,6 +33,7 @@ windows = { version = "0.61", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 native-tls = "0.2"
+winreg = "0.56"
 ureq = { version = "2.12", default-features = false, features = ["native-tls"] }
 
 [profile.release]

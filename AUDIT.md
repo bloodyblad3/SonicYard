@@ -5,43 +5,46 @@
 - Implemented layers: `domain`, `PlaybackSource`/Windows SMTC, Discord IPC
   `PresencePublisher`, app coordinator and Win32 tray/message loop.
 - The domain has no platform, Discord or Yandex dependencies.
-- Polling is 1.5 seconds; Discord IPC is updated only when track identity,
-  play/pause state, or cover URL changes. The first state, including no
-  playback, is published once. The default configuration makes no remote
-  requests. With `--share-cover`, one bounded upload is made per current track.
+- Polling is one second; Discord IPC is updated when track identity,
+  play/pause state, or cover URL changes. While paused, timestamps are also
+  refreshed once per second. The first state, including no playback, is
+  published once. The default configuration makes no remote requests. With
+  `--share-cover`, one bounded upload is made per current track.
 - Runtime testing found the SMTC app identity `Яндекс Музыка.exe`; the previous
   English-only `yandex` filter excluded it. The default matcher recognizes the
   Russian alias. The adapter checks the current session first and then scans
   other SMTC sessions, ranking matching sessions Playing, Paused, Unknown, then
   Stopped so an idle session does not mask an active one.
 - The Discord activity name is now `artist — track`; the title and artist
-  remain in the `details` and `state` fields. Runtime testing confirmed that
-  Discord accepted the activity payload and uploaded cover URL; visual
-  rendering in the client still needs confirmation.
+  remain in the `details` and `state` fields. Runtime testing confirmed the
+  activity text and uploaded cover render in the Discord client.
 - A named Windows mutex now prevents multiple SonicYard tray processes.
   Launching a second copy during runtime testing exited successfully without
   creating a second process.
-- Discord omits live timestamps for paused activities, which caused the
-  progress display to disappear. Paused and stopped activities now include a
-  static `position / duration` with a pause/stop glyph; only Playing carries
-  advancing timestamps. Discord rejected `timestamps: null` because timestamps
-  must be an object. Non-playing states now send an empty object, verified
-  against live Discord IPC using a paused Chrome SMTC session. The
-  client accepted the payload; visual confirmation that Discord no longer
-  displays its application-runtime timer is still outstanding. The last track
-  is retained for 60 seconds
-  after SMTC reports Stopped or the session disappears; repeated stale Stopped
-  samples cannot restart the timer or republish an expired activity. Resume
-  clears the retention timer. The previous build omitted timestamps on pause,
-  but the user still saw an application runtime; this change sends an empty
-  timestamps object instead.
-- The running instance that lost its cover had been started without
-  `--share-cover`. That flag is required by design because cover bytes are sent
-  to the external public image host `imgdb.io`; without it, no uploader worker
-  starts and Discord receives no cover URL. The live Yandex/Discord test with
-  the corrected launch flag is pending. The validated executable is now
-  running with `--share-cover`, but no Yandex Music process or active SMTC
-  session was available to verify a live upload or pause/resume retention.
+- Discord displays a runtime when the activity has no usable timestamps. The
+  first position sampled in Paused state is cached per track and held until
+  resume, track change, or session loss. Paused updates keep `start` and `end`
+  timestamps, rebased to that cached position once per second. The activity
+  `name`, `details`, and `state` stay identical across Playing and Paused; no
+  pause glyph or timecode is appended to the text. Live testing confirmed the
+  activity, cover, and fixed position when the activity card is reopened. An
+  already-open Discord activity card nevertheless continues advancing its
+  displayed time, although SMTC remains at `285714 ms` and the app keeps
+  sending timestamps for that same position. Discord RPC has no documented
+  paused flag; no supported way to force an already-open card to redraw has
+  been verified. This client-side display behavior remains unresolved.
+- Only app identities containing both Yandex and Music in English or Russian
+  are eligible. Arbitrary `--source-match` was removed because browser SMTC
+  identifies the browser process, not its tab URL; selecting Chrome/Edge could
+  publish a YouTube video. Ordinary browser tabs are intentionally ignored.
+- `Stopped`, `Unknown`, and missing SMTC sessions clear Discord activity on the
+  next one-second sample. A `Paused` session remains eligible and retains its
+  last position; the previous 60-second stopped-track retention was removed.
+- `--share-cover` is required because cover bytes are sent to the external
+  public image host `imgdb.io`; without it, no uploader worker starts and
+  Discord receives no cover URL. The live paused-track test with this flag
+  confirmed an upload and Discord rendering. The current release was restarted
+  with the flag and logged a successful artwork upload and activity update.
 - The Yandex HTTPS search button is enabled by default and can be disabled with
   `--no-share-button`. Discord rejection still retries without the button.
   The tray context menu now has a GitHub item that invokes `ShellExecuteW` for
@@ -60,41 +63,40 @@
   also requires an explicitly configured connector; this was added and the
   subsequent upload succeeded. The flag is off by default.
 - Track IDs remain unavailable from SMTC.
-- Browser media identity is process-level; separate tabs cannot be reliably
-  identified. `--source-match` is an explicit user filter, not proof the tab is
-  Yandex Music.
+- Yandex Music running as a normal browser tab cannot be reliably identified
+  separately from YouTube or other media in that browser. It is not selected.
 
 ## Quality and supply chain
 
 - Local `cargo`, `rustc`, and `rustup` were not available in the environment.
   Windows GitHub Actions is the validation environment.
-- Latest complete Windows CI run `50822148137` passed format, Clippy, tests
-  (27 passed), `cargo audit`, `cargo deny check`, and the Windows release build.
+- Latest complete Windows CI run `50834586823` passed format, Clippy, tests
+  (29 passed), `cargo audit`, `cargo deny check`, and the Windows release build.
   `cargo audit` reported no advisories. `cargo deny` passed advisory, ban,
   license, and source checks, with duplicate version warnings for `syn` and
-  `windows-link`. The release executable measured 1,381,888 bytes.
+  `windows-link`. The release executable measured 1,384,960 bytes.
 - `cargo deny` reports two versions each of `syn` and `windows-link`; these are
   distinct transitive version requirements. The unpublished SonicYard package
   has no license expression and is excluded from dependency license checks.
 - `deny.toml` allows only the encountered Apache-2.0, MIT, and Unicode-3.0
   licenses; unknown sources are denied.
-- The 1,381,888-byte result is the executable file size, not a `cargo bloat`
+- The 1,384,960-byte result is the executable file size, not a `cargo bloat`
   report.
 
 ## Runtime measurements
 
 | State | RAM | CPU |
 |---|---:|---:|
-| No matching Yandex SMTC session, current release, 30 seconds after activity clear | 15.30 MiB working set | 0 CPU-seconds measured (below accounting resolution), 12 logical processors |
+| Current release, Yandex track paused, 30 seconds | 19.08 MiB average, 19.23 MiB max working set | 0.0625 CPU-seconds; 0.0174% of 12 logical-processor capacity |
+| No matching Yandex SMTC session, previous release, 30 seconds after activity clear | 15.30 MiB working set | 0 CPU-seconds measured (below accounting resolution), 12 logical processors |
 | Earlier release after status and artwork upload, 30-second sample | 19.11 MiB working set | 0.0156 CPU-seconds; 0.0043% of 12 logical-processor capacity |
 
-The no-matching-Yandex-session sample was taken on the current Windows host
-with the final release executable, after the stopped activity had cleared. The
-active-status sample predates this change and its exact SMTC state (`Playing`
-versus `Paused`) was not captured. CPU percentage is normalized by the host's
-logical processor count. The zero CPU delta is limited by the process
-accounting resolution, not proof that CPU use is mathematically zero. The
-current build's active-playback memory/CPU was not remeasured.
+The paused sample used the current Windows release executable, started with
+`--share-cover`; the track was paused throughout the 30-second measurement.
+The no-session sample was taken with an earlier release. CPU percentage is
+normalized by the host's logical processor count. The zero CPU delta is limited
+by process-accounting resolution, not proof that CPU use is mathematically
+zero. The current build's no-session state was not remeasured.
 
 ## Discord and link constraints
 
@@ -104,7 +106,7 @@ current build's active-playback memory/CPU was not remeasured.
   and caps display strings (128 characters) and button text (32 characters).
 - Remote-image `mp:` handling is not documented as stable. A static Developer
   Portal asset cannot provide arbitrary per-track artwork. The live Discord IPC
-  accepted the uploaded HTTPS URL, but image rendering was not visually checked.
+  accepted the uploaded HTTPS URL and the client displayed the track cover.
 - The share button opens a Yandex HTTPS search URL, not a track-ID URL. A
   browser request returned the Yandex search page, but the live environment
   displayed a regional availability notice. Exact-track sharing is not

@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 use windows::{
     core::w,
     Win32::{
@@ -23,9 +23,9 @@ use crate::{
     source::{PlaybackSource, SmtcArtworkSource, SmtcSource},
 };
 
-const SAMPLE_INTERVAL: Duration = Duration::from_millis(1_500);
+const SAMPLE_INTERVAL: Duration = Duration::from_secs(1);
 const RETRY_INTERVAL: Duration = Duration::from_secs(5);
-const STOPPED_GRACE_PERIOD: Duration = Duration::from_secs(60);
+const PAUSED_REFRESH_INTERVAL: Duration = Duration::from_millis(1_000);
 type PresenceKey = Option<(
     String,
     String,
@@ -39,19 +39,18 @@ type PresenceKey = Option<(
 pub enum ConfigError {
     #[error("--discord-app-id needs a value")]
     MissingApplicationIdValue,
-    #[error("--source-match needs a value")]
-    MissingSourceMatchValue,
     #[error("unknown argument: {0}")]
     UnknownArgument(String),
     #[error(
-        "usage: sonicyard --discord-app-id ID [--source-match TEXT] \
-         [--no-share-button] [--share-cover]\n\
+        "usage: sonicyard --discord-app-id ID [--no-share-button] [--share-cover]\n\
          Alternatively set SONICYARD_DISCORD_APP_ID. \
-         Browser sessions can be selected with --source-match."
+         Only Yandex Music SMTC sessions are published."
     )]
     Help,
     #[error("set SONICYARD_DISCORD_APP_ID or pass --discord-app-id from Discord Developer Portal")]
     MissingApplicationId,
+    #[error("Discord Application ID must contain only decimal digits")]
+    InvalidApplicationId,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -63,13 +62,12 @@ pub enum AppError {
     #[error("could not create the single-instance lock: {0}")]
     InstanceMutex(#[from] windows::core::Error),
     #[error(transparent)]
-    Tray(windows::core::Error),
+    Tray(#[from] crate::tray::TrayError),
 }
 
 #[derive(Clone, Debug)]
 pub struct Config {
     pub application_id: String,
-    pub source_match: String,
     pub share_button: bool,
     pub share_cover: bool,
 }
@@ -77,7 +75,6 @@ pub struct Config {
 impl Config {
     pub fn from_args(args: impl IntoIterator<Item = String>) -> Result<Self, ConfigError> {
         let mut application_id = std::env::var("SONICYARD_DISCORD_APP_ID").ok();
-        let mut source_match = "yandex".to_owned();
         let mut share_button = true;
         let mut share_cover = false;
         let mut args = args.into_iter();
@@ -87,9 +84,6 @@ impl Config {
                 "--discord-app-id" => {
                     application_id =
                         Some(args.next().ok_or(ConfigError::MissingApplicationIdValue)?);
-                }
-                "--source-match" => {
-                    source_match = args.next().ok_or(ConfigError::MissingSourceMatchValue)?;
                 }
                 "--share-button" => share_button = true,
                 "--no-share-button" => share_button = false,
@@ -102,10 +96,15 @@ impl Config {
         let application_id = application_id
             .filter(|value| !value.trim().is_empty())
             .ok_or(ConfigError::MissingApplicationId)?;
+        if !application_id
+            .chars()
+            .all(|character| character.is_ascii_digit())
+        {
+            return Err(ConfigError::InvalidApplicationId);
+        }
 
         Ok(Self {
             application_id,
-            source_match,
             share_button,
             share_cover,
         })
@@ -119,6 +118,7 @@ pub fn run(config: Config) -> Result<(), AppError> {
     };
     let stopping = Arc::new(AtomicBool::new(false));
     let monitor_stopping = Arc::clone(&stopping);
+    let tray_config = config.clone();
     let cover_worker = if config.share_cover {
         match ImgDbUploader::new() {
             Ok(uploader) => match CoverWorker::new(SmtcArtworkSource, uploader) {
@@ -140,7 +140,7 @@ pub fn run(config: Config) -> Result<(), AppError> {
         .name("sonicyard-playback".to_owned())
         .spawn(move || monitor_loop(config, monitor_stopping, cover_worker))?;
 
-    let tray_result = crate::tray::run(Arc::clone(&stopping)).map_err(AppError::Tray);
+    let tray_result = crate::tray::run(Arc::clone(&stopping), &tray_config);
     stopping.store(true, Ordering::Release);
     worker.join().map_err(|_| AppError::WorkerPanicked)?;
     tray_result?;
@@ -176,20 +176,37 @@ fn monitor_loop(config: Config, stopping: Arc<AtomicBool>, cover_worker: Option<
     let mut publisher = DiscordIpc::new(config.application_id, config.share_button);
     let mut last_key = None;
     let mut last_attempt = None;
-    let mut retention = PlaybackRetention::default();
+    let mut last_published_at = None;
+    let mut paused_position = PausedPosition::default();
     let mut cover_key = None;
     let mut cover_url = None;
     let mut cover_requested = false;
+    let mut cover_worker_disconnected = false;
 
     while !stopping.load(Ordering::Acquire) {
-        let observed = match source.current(&config.source_match) {
+        let sample = source.current();
+        if let Ok(Some(item)) = &sample {
+            debug!(
+                state = ?item.state,
+                position_ms = item.position.as_millis(),
+                "sampled Yandex Music SMTC playback"
+            );
+        }
+        let mut playback = match paused_position.update_result(sample) {
             Ok(playback) => playback,
             Err(error) => {
                 warn!(%error, "could not read Windows media session");
-                None
+                thread::sleep(SAMPLE_INTERVAL);
+                continue;
             }
         };
-        let mut playback = retention.update(observed, Instant::now()).cloned();
+        if let Some(item) = &playback {
+            debug!(
+                state = ?item.state,
+                position_ms = item.position.as_millis(),
+                "using playback position for Discord presence"
+            );
+        }
 
         if let Some(worker) = &cover_worker {
             let current_key = playback
@@ -201,24 +218,43 @@ fn monitor_loop(config: Config, stopping: Arc<AtomicBool>, cover_worker: Option<
                 cover_requested = false;
             }
 
-            if let Some(result) = worker.try_result() {
-                if cover_key.as_ref() == Some(&result.key) {
-                    cover_requested = true;
-                    match result.url {
-                        Ok(url) => {
-                            if url.is_some() {
-                                info!("uploaded current track artwork to imgdb.io");
+            if !cover_worker_disconnected {
+                match worker.try_result() {
+                    Ok(Some(result)) => {
+                        if cover_key.as_ref() == Some(&result.key) {
+                            cover_requested = true;
+                            match result.url {
+                                Ok(url) => {
+                                    if url.is_some() {
+                                        info!("uploaded current track artwork to imgdb.io");
+                                    }
+                                    cover_url = url;
+                                }
+                                Err(error) => warn!(%error, "track artwork is unavailable"),
                             }
-                            cover_url = url;
                         }
-                        Err(error) => warn!(%error, "track artwork is unavailable"),
+                    }
+                    Ok(None) => {}
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        tracing::error!("artwork worker disconnected; disabling further requests");
+                        cover_worker_disconnected = true;
                     }
                 }
             }
 
             if let Some(key) = &cover_key {
-                if !cover_requested {
-                    cover_requested = worker.request(key.clone());
+                if !cover_requested && !cover_worker_disconnected {
+                    match worker.request(key.clone()) {
+                        Ok(()) => cover_requested = true,
+                        Err(std::sync::mpsc::TrySendError::Full(_)) => {}
+                        Err(std::sync::mpsc::TrySendError::Disconnected(_)) => {
+                            tracing::error!(
+                                "artwork worker disconnected; disabling further requests"
+                            );
+                            cover_worker_disconnected = true;
+                        }
+                    }
                 }
             }
             if let Some(item) = playback.as_mut() {
@@ -231,79 +267,60 @@ fn monitor_loop(config: Config, stopping: Arc<AtomicBool>, cover_worker: Option<
             playback.as_ref(),
             &mut last_key,
             &mut last_attempt,
+            &mut last_published_at,
+            Instant::now(),
         );
         thread::sleep(SAMPLE_INTERVAL);
     }
 }
 
 #[derive(Default)]
-struct PlaybackRetention {
-    playback: Option<Playback>,
-    stopped_at: Option<Instant>,
-    expired_track: Option<(String, String, String)>,
+struct PausedPosition {
+    track: Option<(String, String, String)>,
+    position: Option<Duration>,
 }
 
-impl PlaybackRetention {
-    fn update(&mut self, current: Option<Playback>, now: Instant) -> Option<&Playback> {
-        match current {
-            Some(playback) if playback.state == PlaybackState::Stopped => {
-                let already_expired =
-                    self.expired_track
-                        .as_ref()
-                        .is_some_and(|(source_id, artist, title)| {
-                            source_id == &playback.source_id
-                                && artist == &playback.track.artist
-                                && title == &playback.track.title
-                        });
-                if !already_expired {
-                    let track_changed = self
-                        .playback
-                        .as_ref()
-                        .is_none_or(|previous| !same_track(previous, &playback));
-                    if self.stopped_at.is_none() || track_changed {
-                        self.playback = Some(playback);
-                        self.stopped_at = Some(now);
-                    }
-                }
-            }
-            Some(playback) => {
-                self.playback = Some(playback);
-                self.stopped_at = None;
-                self.expired_track = None;
-            }
-            None => {
-                if let Some(playback) = self.playback.as_mut() {
-                    playback.state = PlaybackState::Stopped;
-                    self.stopped_at.get_or_insert(now);
-                }
-            }
-        }
-
-        if self
-            .stopped_at
-            .is_some_and(|stopped_at| now.duration_since(stopped_at) >= STOPPED_GRACE_PERIOD)
-        {
-            self.expired_track = self.playback.as_ref().map(playback_identity);
-            self.playback = None;
-            self.stopped_at = None;
-        }
-
-        self.playback.as_ref()
+impl PausedPosition {
+    fn update_result<E>(
+        &mut self,
+        sample: Result<Option<Playback>, E>,
+    ) -> Result<Option<Playback>, E> {
+        sample.map(|playback| self.update(playback))
     }
-}
 
-fn same_track(left: &Playback, right: &Playback) -> bool {
-    left.source_id == right.source_id
-        && left.track.artist == right.track.artist
-        && left.track.title == right.track.title
-}
+    fn update(&mut self, playback: Option<Playback>) -> Option<Playback> {
+        let Some(mut playback) = playback else {
+            self.track = None;
+            self.position = None;
+            return None;
+        };
+        let identity = (
+            playback.source_id.clone(),
+            playback.track.artist.clone(),
+            playback.track.title.clone(),
+        );
 
-fn playback_identity(playback: &Playback) -> (String, String, String) {
-    (
-        playback.source_id.clone(),
-        playback.track.artist.clone(),
-        playback.track.title.clone(),
-    )
+        match playback.state {
+            PlaybackState::Playing => {
+                self.track = Some(identity);
+                self.position = None;
+                Some(playback)
+            }
+            PlaybackState::Paused => {
+                if self.track.as_ref() != Some(&identity) || self.position.is_none() {
+                    self.position = Some(playback.position);
+                }
+                self.track = Some(identity);
+                playback.position = self.position.unwrap_or(playback.position);
+                Some(playback)
+            }
+            PlaybackState::Stopped | PlaybackState::Unknown => {
+                self.track = None;
+                self.position = None;
+                None
+            }
+        }
+    }
 }
 
 fn publish_if_changed(
@@ -311,6 +328,8 @@ fn publish_if_changed(
     playback: Option<&Playback>,
     last_key: &mut Option<PresenceKey>,
     last_attempt: &mut Option<Instant>,
+    last_published_at: &mut Option<Instant>,
+    now: Instant,
 ) {
     let key = playback.map(|item| {
         (
@@ -322,26 +341,40 @@ fn publish_if_changed(
             (item.state != PlaybackState::Playing).then_some(item.position),
         )
     });
-    if last_key.as_ref() == Some(&key) {
+    let changed = last_key.as_ref() != Some(&key);
+    let paused_refresh_due = playback.is_some_and(|item| item.state == PlaybackState::Paused)
+        && last_published_at
+            .is_none_or(|published_at| now.duration_since(published_at) >= PAUSED_REFRESH_INTERVAL);
+    if !changed && !paused_refresh_due {
         return;
     }
-    if last_attempt.is_some_and(|attempt| attempt.elapsed() < RETRY_INTERVAL) {
+    if last_attempt.is_some_and(|attempt| now.duration_since(attempt) < RETRY_INTERVAL) {
         return;
     }
 
     match publisher.publish(playback) {
         Ok(()) => {
-            if key.is_some() {
-                info!("published current playback to Discord");
-            } else {
-                info!("cleared Discord activity");
+            debug!(
+                state = ?playback.map(|item| item.state),
+                position_ms = playback.map(|item| item.position.as_millis()),
+                changed,
+                paused_refresh_due,
+                "sent Discord Rich Presence update"
+            );
+            if changed {
+                if key.is_some() {
+                    info!("published current playback to Discord");
+                } else {
+                    info!("cleared Discord activity");
+                }
             }
             *last_key = Some(key);
             *last_attempt = None;
+            *last_published_at = Some(now);
         }
         Err(error) => {
             warn!(%error, "could not publish Discord activity");
-            *last_attempt = Some(Instant::now());
+            *last_attempt = Some(now);
         }
     }
 }
@@ -388,6 +421,20 @@ mod tests {
     }
 
     #[test]
+    fn application_id_must_be_decimal() {
+        let args = ["--discord-app-id", "1574187356003635310"].map(str::to_owned);
+        assert!(Config::from_args(args).is_ok());
+
+        for invalid in ["12x", "12 3", "١٢٣"] {
+            let args = ["--discord-app-id", invalid].map(str::to_owned);
+            assert!(matches!(
+                Config::from_args(args),
+                Err(ConfigError::InvalidApplicationId)
+            ));
+        }
+    }
+
+    #[test]
     fn share_button_is_enabled_by_default_and_can_be_disabled() {
         let args = ["--discord-app-id", "123"].map(str::to_owned);
         assert!(Config::from_args(args).expect("configuration").share_button);
@@ -397,23 +444,39 @@ mod tests {
     }
 
     #[test]
+    fn generic_browser_source_override_is_rejected() {
+        let args = ["--discord-app-id", "123", "--source-match", "chrome.exe"].map(str::to_owned);
+
+        assert!(matches!(
+            Config::from_args(args),
+            Err(ConfigError::UnknownArgument(argument)) if argument == "--source-match"
+        ));
+    }
+
+    #[test]
     fn publishes_first_track_and_play_state_changes_once() {
         let mut publisher = MockPublisher::default();
         let mut last_key = None;
         let mut last_attempt = None;
+        let mut last_published_at = None;
         let current = playback();
+        let now = Instant::now();
 
         publish_if_changed(
             &mut publisher,
             Some(&current),
             &mut last_key,
             &mut last_attempt,
+            &mut last_published_at,
+            now,
         );
         publish_if_changed(
             &mut publisher,
             Some(&current),
             &mut last_key,
             &mut last_attempt,
+            &mut last_published_at,
+            now + SAMPLE_INTERVAL,
         );
 
         assert_eq!(publisher.updates.len(), 1);
@@ -424,109 +487,182 @@ mod tests {
         let mut publisher = MockPublisher::default();
         let mut last_key = None;
         let mut last_attempt = None;
+        let mut last_published_at = None;
+        let now = Instant::now();
 
-        publish_if_changed(&mut publisher, None, &mut last_key, &mut last_attempt);
-        publish_if_changed(&mut publisher, None, &mut last_key, &mut last_attempt);
+        publish_if_changed(
+            &mut publisher,
+            None,
+            &mut last_key,
+            &mut last_attempt,
+            &mut last_published_at,
+            now,
+        );
+        publish_if_changed(
+            &mut publisher,
+            None,
+            &mut last_key,
+            &mut last_attempt,
+            &mut last_published_at,
+            now + SAMPLE_INTERVAL,
+        );
 
         assert_eq!(publisher.updates, vec![None]);
     }
 
     #[test]
-    fn retains_the_last_timecode_for_one_minute_after_stop() {
-        let start = Instant::now();
-        let mut retention = PlaybackRetention::default();
-        let current = playback();
+    fn pause_position_is_frozen_until_resume_or_track_change() {
+        let mut tracker = PausedPosition::default();
+        let mut playing = playback();
 
         assert_eq!(
-            retention
-                .update(Some(current.clone()), start)
-                .map(|p| p.state),
-            Some(PlaybackState::Playing)
+            tracker
+                .update(Some(playing.clone()))
+                .map(|item| item.position),
+            Some(Duration::from_secs(5))
         );
+        playing.state = PlaybackState::Paused;
+        playing.position = Duration::from_secs(6);
         assert_eq!(
-            retention
-                .update(None, start + Duration::from_secs(10))
-                .map(|p| (p.state, p.position)),
-            Some((PlaybackState::Stopped, Duration::from_secs(5)))
+            tracker
+                .update(Some(playing.clone()))
+                .map(|item| item.position),
+            Some(Duration::from_secs(6))
         );
-        assert!(retention
-            .update(None, start + Duration::from_secs(69))
-            .is_some());
-        assert!(retention
-            .update(None, start + Duration::from_secs(70))
-            .is_none());
+        playing.position = Duration::from_secs(10);
+        assert_eq!(
+            tracker
+                .update(Some(playing.clone()))
+                .map(|item| item.position),
+            Some(Duration::from_secs(6))
+        );
+        playing.state = PlaybackState::Playing;
+        playing.position = Duration::from_secs(12);
+        assert_eq!(
+            tracker
+                .update(Some(playing.clone()))
+                .map(|item| item.position),
+            Some(Duration::from_secs(12))
+        );
+        playing.state = PlaybackState::Paused;
+        playing.position = Duration::from_secs(13);
+        assert_eq!(
+            tracker
+                .update(Some(playing.clone()))
+                .map(|item| item.position),
+            Some(Duration::from_secs(13))
+        );
+        playing.track.title = "Next song".to_owned();
+        playing.position = Duration::from_secs(2);
+        assert_eq!(
+            tracker.update(Some(playing)).map(|item| item.position),
+            Some(Duration::from_secs(2))
+        );
     }
 
     #[test]
-    fn stopped_session_keeps_final_position_and_does_not_reappear_after_expiry() {
-        let start = Instant::now();
-        let mut retention = PlaybackRetention::default();
+    fn stopped_unknown_and_missing_sessions_clear_the_pause_snapshot() {
+        let mut tracker = PausedPosition::default();
         let mut stopped = playback();
         stopped.state = PlaybackState::Stopped;
-        stopped.position = Duration::from_secs(30);
-
-        assert_eq!(
-            retention
-                .update(Some(stopped.clone()), start)
-                .map(|p| p.position),
-            Some(Duration::from_secs(30))
-        );
-        stopped.position = Duration::from_secs(35);
-        assert_eq!(
-            retention
-                .update(Some(stopped.clone()), start + Duration::from_secs(10))
-                .map(|p| p.position),
-            Some(Duration::from_secs(30))
-        );
-        assert!(retention
-            .update(Some(stopped.clone()), start + Duration::from_secs(60))
-            .is_none());
-        assert!(retention
-            .update(Some(stopped), start + Duration::from_secs(61))
-            .is_none());
-    }
-
-    #[test]
-    fn resuming_before_the_stop_timeout_restores_live_playback() {
-        let start = Instant::now();
-        let mut retention = PlaybackRetention::default();
-        retention.update(Some(playback()), start);
-        retention.update(None, start + Duration::from_secs(10));
-
-        let mut resumed = playback();
-        resumed.position = Duration::from_secs(20);
-        assert_eq!(
-            retention
-                .update(Some(resumed), start + Duration::from_secs(30))
-                .map(|p| (p.state, p.position)),
-            Some((PlaybackState::Playing, Duration::from_secs(20)))
-        );
-        assert_eq!(
-            retention
-                .update(None, start + Duration::from_secs(89))
-                .map(|p| p.state),
-            Some(PlaybackState::Stopped)
-        );
-    }
-
-    #[test]
-    fn paused_playback_is_not_cleared_by_the_stop_timeout() {
-        let start = Instant::now();
-        let mut retention = PlaybackRetention::default();
+        let mut unknown = playback();
+        unknown.state = PlaybackState::Unknown;
         let mut paused = playback();
         paused.state = PlaybackState::Paused;
 
         assert_eq!(
-            retention
-                .update(Some(paused.clone()), start)
-                .map(|p| p.state),
+            tracker.update(Some(paused.clone())).map(|item| item.state),
             Some(PlaybackState::Paused)
         );
+        assert!(tracker.update(Some(stopped)).is_none());
+        assert!(tracker.update(Some(unknown)).is_none());
+        assert!(tracker.update(None).is_none());
+    }
+
+    #[test]
+    fn transient_source_error_preserves_paused_position() {
+        let mut tracker = PausedPosition::default();
+        let mut paused = playback();
+        paused.state = PlaybackState::Paused;
+        paused.position = Duration::from_secs(10);
+
+        assert!(tracker
+            .update_result::<&str>(Ok(Some(paused.clone())))
+            .is_ok());
         assert_eq!(
-            retention
-                .update(Some(paused), start + Duration::from_secs(120))
-                .map(|p| p.state),
-            Some(PlaybackState::Paused)
+            tracker.update_result::<&str>(Err("temporary SMTC error")),
+            Err("temporary SMTC error")
         );
+
+        paused.position = Duration::from_secs(20);
+        assert_eq!(
+            tracker
+                .update_result::<&str>(Ok(Some(paused)))
+                .expect("playback sample")
+                .map(|item| item.position),
+            Some(Duration::from_secs(10))
+        );
+    }
+
+    #[test]
+    fn losing_the_paused_session_clears_discord_on_the_next_sample() {
+        let mut publisher = MockPublisher::default();
+        let mut last_key = None;
+        let mut last_attempt = None;
+        let mut last_published_at = None;
+        let now = Instant::now();
+        let mut paused = playback();
+        paused.state = PlaybackState::Paused;
+
+        publish_if_changed(
+            &mut publisher,
+            Some(&paused),
+            &mut last_key,
+            &mut last_attempt,
+            &mut last_published_at,
+            now,
+        );
+        publish_if_changed(
+            &mut publisher,
+            None,
+            &mut last_key,
+            &mut last_attempt,
+            &mut last_published_at,
+            now + SAMPLE_INTERVAL,
+        );
+
+        assert_eq!(
+            publisher.updates,
+            vec![Some(("Artist".to_owned(), "Song".to_owned())), None]
+        );
+    }
+
+    #[test]
+    fn refreshes_paused_timestamps_each_sample_without_changing_track_text() {
+        let mut publisher = MockPublisher::default();
+        let mut last_key = None;
+        let mut last_attempt = None;
+        let mut last_published_at = None;
+        let now = Instant::now();
+        let mut paused = playback();
+        paused.state = PlaybackState::Paused;
+
+        for offset in [Duration::ZERO, PAUSED_REFRESH_INTERVAL] {
+            publish_if_changed(
+                &mut publisher,
+                Some(&paused),
+                &mut last_key,
+                &mut last_attempt,
+                &mut last_published_at,
+                now + offset,
+            );
+        }
+
+        assert_eq!(publisher.updates.len(), 2);
+        assert_eq!(
+            publisher.updates[0],
+            Some(("Artist".to_owned(), "Song".to_owned()))
+        );
+        assert_eq!(publisher.updates[0], publisher.updates[1]);
     }
 }

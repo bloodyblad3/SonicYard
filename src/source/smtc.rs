@@ -62,7 +62,7 @@ impl Drop for MtaGuard {
 impl crate::source::PlaybackSource for SmtcSource {
     type Error = SmtcError;
 
-    fn current(&self, source_match: &str) -> Result<Option<Playback>, Self::Error> {
+    fn current(&self) -> Result<Option<Playback>, Self::Error> {
         let _apartment = MtaGuard::initialize()?;
         let manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()?.get()?;
         let sessions = manager.GetSessions()?;
@@ -72,7 +72,7 @@ impl crate::source::PlaybackSource for SmtcSource {
         let mut preferred = None;
         if let Ok(session) = manager.GetCurrentSession() {
             let source_id = session.SourceAppUserModelId()?.to_string_lossy();
-            if source_matches(&source_id, source_match) {
+            if is_yandex_music_source(&source_id) {
                 if let Some(playback) = read_session(&session, source_id)? {
                     if prefer_playback(&mut preferred, playback) {
                         return Ok(preferred);
@@ -84,7 +84,7 @@ impl crate::source::PlaybackSource for SmtcSource {
         for index in 0..sessions.Size()? {
             let session = sessions.GetAt(index)?;
             let source_id = session.SourceAppUserModelId()?.to_string_lossy();
-            if !source_matches(&source_id, source_match) {
+            if !is_yandex_music_source(&source_id) {
                 continue;
             }
             if let Some(playback) = read_session(&session, source_id)? {
@@ -171,10 +171,11 @@ fn read_session(
     }))
 }
 
-fn source_matches(source_id: &str, filter: &str) -> bool {
+fn is_yandex_music_source(source_id: &str) -> bool {
     let source_id = source_id.to_lowercase();
-    let filter = filter.to_lowercase();
-    source_id.contains(&filter) || (filter == "yandex" && source_id.contains("яндекс"))
+    let is_yandex = source_id.contains("yandex") || source_id.contains("яндекс");
+    let is_music = source_id.contains("music") || source_id.contains("музык");
+    is_yandex && is_music
 }
 
 fn prefer_playback(preferred: &mut Option<Playback>, candidate: Playback) -> bool {
@@ -231,10 +232,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn default_yandex_filter_matches_localized_windows_app_id() {
-        assert!(source_matches("Яндекс Музыка.exe", "yandex"));
-        assert!(source_matches("YandexMusic.exe", "yandex"));
-        assert!(!source_matches("chrome.exe", "yandex"));
+    fn accepts_only_yandex_music_app_identities() {
+        assert!(is_yandex_music_source("Яндекс Музыка.exe"));
+        assert!(is_yandex_music_source("YandexMusic.exe"));
+        assert!(!is_yandex_music_source("YandexBrowser.exe"));
+        assert!(!is_yandex_music_source("chrome.exe"));
+        assert!(!is_yandex_music_source("YouTube.exe"));
     }
 
     #[test]

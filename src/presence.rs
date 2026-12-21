@@ -93,8 +93,12 @@ impl DiscordIpc {
             },
             "nonce": nonce
         });
+        let Some(pipe) = self.pipe.as_mut() else {
+            return Err(PresenceError::Protocol(
+                "Discord IPC pipe was not connected".to_owned(),
+            ));
+        };
         let result = (|| {
-            let pipe = self.pipe.as_mut().expect("connected above");
             write_frame(pipe, 1, &serde_json::to_vec(&request)?)?;
             loop {
                 let (opcode, response) = read_frame(pipe)?;
@@ -106,6 +110,16 @@ impl DiscordIpc {
                     return Err(PresenceError::Protocol(
                         "expected an RPC response frame".to_owned(),
                     ));
+                }
+                if !matches_rpc_response(&response, &nonce) {
+                    tracing::debug!(
+                        expected_nonce = %nonce,
+                        response_nonce = ?response.get("nonce"),
+                        response_command = ?response.get("cmd"),
+                        response_event = ?response.get("evt"),
+                        "ignoring unrelated Discord RPC frame"
+                    );
+                    continue;
                 }
                 if response.get("evt").and_then(Value::as_str) == Some("ERROR") {
                     let message = response
@@ -152,23 +166,24 @@ impl PresencePublisher for DiscordIpc {
     }
 }
 
+fn matches_rpc_response(response: &Value, nonce: &str) -> bool {
+    response.get("nonce").and_then(Value::as_str) == Some(nonce)
+}
+
 fn activity_payload(playback: &Playback, share_button: bool, include_cover: bool) -> Value {
-    let artist_state = match playback.state {
-        PlaybackState::Playing => truncate(&playback.track.artist, MAX_TEXT_CHARS),
-        PlaybackState::Paused => state_with_timecode(
-            &playback.track.artist,
-            Some("⏸"),
-            playback_timecode(playback),
-        ),
-        PlaybackState::Stopped => state_with_timecode(
-            &playback.track.artist,
-            Some("⏹"),
-            playback_timecode(playback),
-        ),
-        PlaybackState::Unknown => {
-            state_with_timecode(&playback.track.artist, None, playback_timecode(playback))
-        }
-    };
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or(Duration::ZERO)
+        .as_millis();
+    activity_payload_at(playback, share_button, include_cover, now)
+}
+
+fn activity_payload_at(
+    playback: &Playback,
+    share_button: bool,
+    include_cover: bool,
+    now_ms: u128,
+) -> Value {
     let mut activity = json!({
         "type": 2,
         "name": truncate(
@@ -176,27 +191,24 @@ fn activity_payload(playback: &Playback, share_button: bool, include_cover: bool
             MAX_TEXT_CHARS
         ),
         "details": truncate(&playback.track.title, MAX_TEXT_CHARS),
-        "state": artist_state
+        "state": truncate(&playback.track.artist, MAX_TEXT_CHARS)
     });
 
     if let Some(cover_url) = playback.track.cover_url.as_ref().filter(|_| include_cover) {
         activity["assets"] = json!({ "large_image": cover_url });
     }
 
-    if playback.state == PlaybackState::Playing {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or(Duration::ZERO)
-            .as_millis();
+    if matches!(
+        playback.state,
+        PlaybackState::Playing | PlaybackState::Paused
+    ) {
         let position_ms = playback.position.as_millis();
-        let start = now.saturating_sub(position_ms);
+        let start = now_ms.saturating_sub(position_ms);
         let mut timestamps = json!({ "start": start });
         if let Some(duration) = playback.duration {
             timestamps["end"] = json!(start.saturating_add(duration.as_millis()));
         }
         activity["timestamps"] = timestamps;
-    } else {
-        activity["timestamps"] = json!({});
     }
 
     if share_button {
@@ -208,15 +220,6 @@ fn activity_payload(playback: &Playback, share_button: bool, include_cover: bool
     }
 
     activity
-}
-
-fn state_with_timecode(artist: &str, label: Option<&str>, timecode: String) -> String {
-    let suffix = match label {
-        Some(label) => format!(" · {label} · {timecode}"),
-        None => format!(" · {timecode}"),
-    };
-    let artist_length = MAX_TEXT_CHARS.saturating_sub(suffix.chars().count());
-    format!("{}{}", truncate(artist, artist_length), suffix)
 }
 
 fn write_frame<W: Write>(writer: &mut W, opcode: u32, payload: &[u8]) -> io::Result<()> {
@@ -237,8 +240,8 @@ fn write_frame<W: Write>(writer: &mut W, opcode: u32, payload: &[u8]) -> io::Res
 fn read_frame<R: Read>(reader: &mut R) -> Result<(u32, Value), PresenceError> {
     let mut header = [0; 8];
     reader.read_exact(&mut header)?;
-    let opcode = u32::from_le_bytes(header[..4].try_into().expect("fixed-size header"));
-    let length = u32::from_le_bytes(header[4..].try_into().expect("fixed-size header"));
+    let opcode = u32::from_le_bytes([header[0], header[1], header[2], header[3]]);
+    let length = u32::from_le_bytes([header[4], header[5], header[6], header[7]]);
     if length > MAX_RPC_FRAME_BYTES {
         return Err(PresenceError::Protocol(
             "RPC frame exceeds the configured size limit".to_owned(),
@@ -254,43 +257,34 @@ fn truncate(value: &str, max_chars: usize) -> String {
     value.chars().take(max_chars).collect()
 }
 
-fn playback_timecode(playback: &Playback) -> String {
-    let position = format_duration(playback.position);
-    match playback.duration {
-        Some(duration) => format!("{position} / {}", format_duration(duration)),
-        None => position,
-    }
-}
-
-fn format_duration(duration: Duration) -> String {
-    let total_seconds = duration.as_secs();
-    let hours = total_seconds / 3_600;
-    let minutes = (total_seconds / 60) % 60;
-    let seconds = total_seconds % 60;
-    if hours > 0 {
-        format!("{hours}:{minutes:02}:{seconds:02}")
-    } else {
-        format!("{minutes}:{seconds:02}")
-    }
-}
-
 fn yandex_search_url(query: &str) -> String {
-    let mut encoded = String::new();
+    let mut encoded = String::with_capacity(query.len().min(MAX_ENCODED_QUERY_BYTES));
     for character in query.chars() {
-        let encoded_character = character
-            .to_string()
-            .bytes()
+        let mut character_bytes = [0; 4];
+        let bytes = character.encode_utf8(&mut character_bytes).as_bytes();
+        let encoded_length = bytes
+            .iter()
             .map(|byte| match byte {
-                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
-                    (byte as char).to_string()
-                }
-                _ => format!("%{byte:02X}"),
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => 1,
+                _ => 3,
             })
-            .collect::<String>();
-        if encoded.len() + encoded_character.len() > MAX_ENCODED_QUERY_BYTES {
+            .sum::<usize>();
+        if encoded.len().saturating_add(encoded_length) > MAX_ENCODED_QUERY_BYTES {
             break;
         }
-        encoded.push_str(&encoded_character);
+        for byte in bytes {
+            match byte {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                    encoded.push(*byte as char);
+                }
+                _ => {
+                    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+                    encoded.push('%');
+                    encoded.push(HEX[(byte >> 4) as usize] as char);
+                    encoded.push(HEX[(byte & 0x0f) as usize] as char);
+                }
+            }
+        }
     }
     format!("https://music.yandex.ru/search?text={encoded}")
 }
@@ -414,7 +408,7 @@ mod tests {
     }
 
     #[test]
-    fn paused_activity_keeps_the_available_cover() {
+    fn paused_activity_keeps_track_text_and_cover() {
         let playback = Playback {
             track: crate::domain::Track {
                 title: "Название".to_owned(),
@@ -432,16 +426,14 @@ mod tests {
             activity["assets"]["large_image"],
             "https://imgdb.io/abc.jpg"
         );
-        assert_eq!(activity["state"], "Исполнитель · ⏸ · 1:23 / 1:01:05");
-        assert!(activity["timestamps"]
-            .as_object()
-            .expect("timestamps object")
-            .is_empty());
+        assert_eq!(activity["name"], "Исполнитель — Название");
+        assert_eq!(activity["details"], "Название");
+        assert_eq!(activity["state"], "Исполнитель");
     }
 
     #[test]
-    fn paused_activity_keeps_a_static_timecode_without_running_timestamps() {
-        let mut playback = Playback {
+    fn paused_activity_keeps_progress_timestamps_at_the_last_position() {
+        let playback = Playback {
             track: crate::domain::Track {
                 title: "Название".to_owned(),
                 artist: "Исполнитель".to_owned(),
@@ -452,22 +444,22 @@ mod tests {
             duration: Some(Duration::from_secs(3_665)),
             source_id: "YandexMusic".to_owned(),
         };
-        let paused = activity_payload(&playback, false, false);
+        let paused = activity_payload_at(&playback, false, false, 10_000_000);
+        let mut playing_playback = playback.clone();
+        playing_playback.state = PlaybackState::Playing;
+        let playing = activity_payload_at(&playing_playback, false, false, 10_000_000);
+        let refreshed = activity_payload_at(&playback, false, false, 10_004_000);
 
+        assert_eq!(paused["name"], "Исполнитель — Название");
         assert_eq!(paused["details"], "Название");
-        assert_eq!(paused["state"], "Исполнитель · ⏸ · 1:23 / 1:01:05");
-        assert!(paused["timestamps"]
-            .as_object()
-            .expect("timestamps object")
-            .is_empty());
-
-        playback.state = PlaybackState::Stopped;
-        let stopped = activity_payload(&playback, false, false);
-        assert_eq!(stopped["state"], "Исполнитель · ⏹ · 1:23 / 1:01:05");
-        assert!(stopped["timestamps"]
-            .as_object()
-            .expect("timestamps object")
-            .is_empty());
+        assert_eq!(paused["state"], "Исполнитель");
+        assert_eq!(paused["name"], playing["name"]);
+        assert_eq!(paused["details"], playing["details"]);
+        assert_eq!(paused["state"], playing["state"]);
+        assert_eq!(paused["timestamps"]["start"], 9_917_000);
+        assert_eq!(paused["timestamps"]["end"], 13_582_000);
+        assert_eq!(refreshed["timestamps"]["start"], 9_921_000);
+        assert_eq!(refreshed["timestamps"]["end"], 13_586_000);
     }
 
     #[test]
@@ -483,16 +475,34 @@ mod tests {
             duration: Some(Duration::from_secs(3_665)),
             source_id: "YandexMusic".to_owned(),
         };
-        let timestamps = activity_payload(&playback, false, false)["timestamps"].clone();
+        let timestamps =
+            activity_payload_at(&playback, false, false, 10_000_000)["timestamps"].clone();
         let start = timestamps["start"].as_u64().expect("start timestamp");
         let end = timestamps["end"].as_u64().expect("end timestamp");
 
+        assert_eq!(start, 9_917_000);
         assert_eq!(end - start, 3_665_000);
     }
 
     #[test]
-    fn static_timecode_is_not_truncated_by_a_long_artist_name() {
-        let mut playback = Playback {
+    fn rpc_response_must_match_the_request_nonce() {
+        assert!(matches_rpc_response(
+            &json!({"cmd": "SET_ACTIVITY", "nonce": "123"}),
+            "123"
+        ));
+        assert!(!matches_rpc_response(
+            &json!({"cmd": "SET_ACTIVITY", "nonce": "123"}),
+            "456"
+        ));
+        assert!(!matches_rpc_response(
+            &json!({"cmd": "DISPATCH", "evt": "READY"}),
+            "123"
+        ));
+    }
+
+    #[test]
+    fn paused_artist_truncation_does_not_change_track_title() {
+        let playback = Playback {
             track: crate::domain::Track {
                 title: "Название".to_owned(),
                 artist: "И".repeat(MAX_TEXT_CHARS + 10),
@@ -504,21 +514,11 @@ mod tests {
             source_id: "YandexMusic".to_owned(),
         };
 
-        let paused = activity_payload(&playback, false, false);
+        let paused = activity_payload_at(&playback, false, false, 10_000_000);
         assert_eq!(
             paused["state"].as_str().expect("state").chars().count(),
             MAX_TEXT_CHARS
         );
-        assert!(paused["state"]
-            .as_str()
-            .expect("state")
-            .ends_with("1:23 / 1:01:05"));
-
-        playback.state = PlaybackState::Stopped;
-        let stopped = activity_payload(&playback, false, false);
-        assert!(stopped["state"]
-            .as_str()
-            .expect("state")
-            .ends_with("1:23 / 1:01:05"));
+        assert_eq!(paused["details"], "Название");
     }
 }

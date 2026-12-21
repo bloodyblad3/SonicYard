@@ -1,10 +1,14 @@
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    Arc,
+use std::{
+    io,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, OnceLock,
+    },
 };
 
+use thiserror::Error;
 use windows::{
-    core::{w, Error, Result, PCWSTR},
+    core::{w, Error, HSTRING, PCWSTR},
     Win32::{
         Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
         System::LibraryLoader::GetModuleHandleW,
@@ -16,9 +20,10 @@ use windows::{
             WindowsAndMessaging::{
                 AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
                 DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW, LoadCursorW, LoadIconW,
-                PostQuitMessage, RegisterClassW, SetForegroundWindow, TrackPopupMenu,
-                TranslateMessage, MF_STRING, MSG, SW_SHOWNORMAL, TPM_RIGHTBUTTON, WINDOW_EX_STYLE,
-                WINDOW_STYLE, WM_APP, WM_COMMAND, WM_DESTROY, WM_RBUTTONUP, WNDCLASSW,
+                MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW, SetForegroundWindow,
+                TrackPopupMenu, TranslateMessage, MB_ICONERROR, MB_OK, MF_CHECKED, MF_STRING, MSG,
+                SW_SHOWNORMAL, TPM_RIGHTBUTTON, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_COMMAND,
+                WM_DESTROY, WM_NULL, WM_RBUTTONUP, WNDCLASSW,
             },
         },
     },
@@ -27,11 +32,46 @@ use windows::{
 const TRAY_MESSAGE: u32 = WM_APP + 1;
 const EXIT_COMMAND: usize = 1;
 const GITHUB_COMMAND: usize = 2;
+const TRAY_ICON_RESOURCE: usize = 2;
+const AUTOSTART_COMMAND_ID: usize = 3;
+static AUTOSTART_COMMAND_LINE: OnceLock<String> = OnceLock::new();
 
-pub fn run(stopping: Arc<AtomicBool>) -> Result<()> {
+#[derive(Debug, Error)]
+pub enum TrayError {
+    #[error("Windows tray API failed: {0}")]
+    Windows(#[from] Error),
+    #[error("could not access the Windows startup registry entry: {0}")]
+    Registry(#[source] io::Error),
+    #[error("could not locate the running executable: {0}")]
+    Executable(#[source] io::Error),
+    #[error("startup command was already initialized")]
+    CommandAlreadyInitialized,
+}
+
+pub fn run(
+    stopping: Arc<AtomicBool>,
+    config: &crate::app::Config,
+) -> std::result::Result<(), TrayError> {
+    let executable = std::env::current_exe().map_err(TrayError::Executable)?;
+    let command_line = crate::startup::command_line(
+        &executable,
+        &config.application_id,
+        config.share_button,
+        config.share_cover,
+    );
+    AUTOSTART_COMMAND_LINE
+        .set(command_line)
+        .map_err(|_| TrayError::CommandAlreadyInitialized)?;
+
     let instance = unsafe { GetModuleHandleW(None)? };
     let class_name = w!("SonicYardHiddenWindow");
     let cursor = unsafe { LoadCursorW(None, windows::Win32::UI::WindowsAndMessaging::IDC_ARROW)? };
+    let icon = unsafe {
+        LoadIconW(
+            Some(instance.into()),
+            PCWSTR(TRAY_ICON_RESOURCE as *const u16),
+        )?
+    };
     let window_class = WNDCLASSW {
         lpfnWndProc: Some(window_proc),
         hInstance: instance.into(),
@@ -40,7 +80,7 @@ pub fn run(stopping: Arc<AtomicBool>) -> Result<()> {
         ..Default::default()
     };
     if unsafe { RegisterClassW(&window_class) } == 0 {
-        return Err(Error::from_win32());
+        return Err(Error::from_win32().into());
     }
 
     let hwnd = unsafe {
@@ -59,12 +99,6 @@ pub fn run(stopping: Arc<AtomicBool>) -> Result<()> {
             None,
         )?
     };
-    let icon = unsafe {
-        LoadIconW(
-            None,
-            windows::Win32::UI::WindowsAndMessaging::IDI_APPLICATION,
-        )?
-    };
     let mut data = NOTIFYICONDATAW {
         cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
         hWnd: hwnd,
@@ -81,7 +115,7 @@ pub fn run(stopping: Arc<AtomicBool>) -> Result<()> {
         if let Err(error) = unsafe { DestroyWindow(hwnd) } {
             tracing::warn!(%error, "could not destroy tray window after icon registration failed");
         }
-        return Err(error);
+        return Err(error.into());
     }
 
     let mut message = MSG::default();
@@ -98,7 +132,7 @@ pub fn run(stopping: Arc<AtomicBool>) -> Result<()> {
                     tracing::warn!(%error, "could not destroy tray window");
                 }
             }
-            return Err(error);
+            return Err(error.into());
         }
         if received.0 == 0 {
             break;
@@ -159,6 +193,13 @@ unsafe extern "system" fn window_proc(
             }
             LRESULT(0)
         }
+        WM_COMMAND if wparam.0 & 0xffff == AUTOSTART_COMMAND_ID => {
+            if let Err(error) = toggle_autostart() {
+                tracing::error!(%error, "could not change automatic startup");
+                show_error(hwnd, &error.to_string());
+            }
+            LRESULT(0)
+        }
         WM_DESTROY => {
             unsafe {
                 PostQuitMessage(0);
@@ -169,20 +210,34 @@ unsafe extern "system" fn window_proc(
     }
 }
 
-unsafe fn show_menu(hwnd: HWND) -> Result<()> {
+unsafe fn show_menu(hwnd: HWND) -> std::result::Result<(), TrayError> {
     let mut point = POINT::default();
     unsafe {
         GetCursorPos(&mut point)?;
     }
+    let autostart_enabled = crate::startup::is_enabled().map_err(TrayError::Registry)?;
     let menu = unsafe { CreatePopupMenu()? };
-    let items = [(GITHUB_COMMAND, w!("GitHub")), (EXIT_COMMAND, w!("Exit"))];
-    for (command, label) in items {
+    let autostart_flags = if autostart_enabled {
+        MF_STRING | MF_CHECKED
+    } else {
+        MF_STRING
+    };
+    let items = [
+        (GITHUB_COMMAND, w!("GitHub"), MF_STRING),
+        (
+            AUTOSTART_COMMAND_ID,
+            w!("Run with Windows"),
+            autostart_flags,
+        ),
+        (EXIT_COMMAND, w!("Exit"), MF_STRING),
+    ];
+    for (command, label, flags) in items {
         let label: PCWSTR = label;
-        if let Err(error) = unsafe { AppendMenuW(menu, MF_STRING, command, label) } {
+        if let Err(error) = unsafe { AppendMenuW(menu, flags, command, label) } {
             if let Err(cleanup_error) = unsafe { DestroyMenu(menu) } {
                 tracing::warn!(%cleanup_error, "could not destroy tray menu after menu item creation failed");
             }
-            return Err(error);
+            return Err(error.into());
         }
     }
     unsafe {
@@ -192,9 +247,30 @@ unsafe fn show_menu(hwnd: HWND) -> Result<()> {
         if !TrackPopupMenu(menu, TPM_RIGHTBUTTON, point.x, point.y, None, hwnd, None).as_bool() {
             tracing::warn!("could not show tray menu");
         }
+        if let Err(error) = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0)) {
+            tracing::warn!(%error, "could not post the tray-menu dismissal message");
+        }
         if let Err(error) = DestroyMenu(menu) {
             tracing::warn!(%error, "could not destroy tray menu");
         }
     }
     Ok(())
+}
+
+fn toggle_autostart() -> std::result::Result<(), TrayError> {
+    if crate::startup::is_enabled().map_err(TrayError::Registry)? {
+        crate::startup::disable().map_err(TrayError::Registry)
+    } else {
+        let command = AUTOSTART_COMMAND_LINE
+            .get()
+            .ok_or(TrayError::CommandAlreadyInitialized)?;
+        crate::startup::enable(command).map_err(TrayError::Registry)
+    }
+}
+
+fn show_error(hwnd: HWND, message: &str) {
+    let message = HSTRING::from(message);
+    unsafe {
+        let _ = MessageBoxW(Some(hwnd), &message, w!("SonicYard"), MB_OK | MB_ICONERROR);
+    }
 }
