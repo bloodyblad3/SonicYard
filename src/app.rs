@@ -112,9 +112,7 @@ fn monitor_loop(config: Config, stopping: Arc<AtomicBool>) {
         match result {
             Ok(playback) => {
                 let playback = playback.filter(|item| {
-                    item.source_id
-                        .to_lowercase()
-                        .contains(&config.source_match.to_lowercase())
+                    source_matches(&item.source_id, &config.source_match)
                         && item.state != PlaybackState::Stopped
                 });
                 publish_if_changed(
@@ -133,7 +131,7 @@ fn monitor_loop(config: Config, stopping: Arc<AtomicBool>) {
 fn publish_if_changed(
     publisher: &mut impl PresencePublisher,
     playback: Option<&Playback>,
-    last_key: &mut Option<(String, String, String, PlaybackState)>,
+    last_key: &mut Option<Option<(String, String, String, PlaybackState)>>,
     last_attempt: &mut Option<Instant>,
 ) {
     let key = playback.map(|item| {
@@ -144,7 +142,7 @@ fn publish_if_changed(
             item.state,
         )
     });
-    if key == *last_key {
+    if last_key.as_ref() == Some(&key) {
         return;
     }
     if last_attempt.is_some_and(|attempt| attempt.elapsed() < RETRY_INTERVAL) {
@@ -158,7 +156,7 @@ fn publish_if_changed(
             } else {
                 info!("cleared Discord activity");
             }
-            *last_key = key;
+            *last_key = Some(key);
             *last_attempt = None;
         }
         Err(error) => {
@@ -166,6 +164,12 @@ fn publish_if_changed(
             *last_attempt = Some(Instant::now());
         }
     }
+}
+
+fn source_matches(source_id: &str, filter: &str) -> bool {
+    let source_id = source_id.to_lowercase();
+    let filter = filter.to_lowercase();
+    source_id.contains(&filter) || (filter == "yandex" && source_id.contains("яндекс"))
 }
 
 #[cfg(test)]
@@ -221,5 +225,24 @@ mod tests {
         );
 
         assert_eq!(publisher.updates.len(), 1);
+    }
+
+    #[test]
+    fn clears_discord_once_when_no_playback_is_present_at_startup() {
+        let mut publisher = MockPublisher::default();
+        let mut last_key = None;
+        let mut last_attempt = None;
+
+        publish_if_changed(&mut publisher, None, &mut last_key, &mut last_attempt);
+        publish_if_changed(&mut publisher, None, &mut last_key, &mut last_attempt);
+
+        assert_eq!(publisher.updates, vec![None]);
+    }
+
+    #[test]
+    fn default_yandex_filter_matches_localized_windows_app_id() {
+        assert!(source_matches("Яндекс Музыка.exe", "yandex"));
+        assert!(source_matches("YandexMusic.exe", "yandex"));
+        assert!(!source_matches("chrome.exe", "yandex"));
     }
 }
