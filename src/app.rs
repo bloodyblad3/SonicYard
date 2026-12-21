@@ -50,8 +50,6 @@ pub enum ConfigError {
 pub enum AppError {
     #[error("could not start playback worker: {0}")]
     WorkerSpawn(#[from] std::io::Error),
-    #[error("could not start artwork worker: {0}")]
-    ArtworkWorkerSpawn(std::io::Error),
     #[error("playback worker thread panicked")]
     WorkerPanicked,
     #[error("could not create the single-instance lock: {0}")]
@@ -113,10 +111,19 @@ pub fn run(config: Config) -> Result<(), AppError> {
     let stopping = Arc::new(AtomicBool::new(false));
     let monitor_stopping = Arc::clone(&stopping);
     let cover_worker = if config.share_cover {
-        Some(
-            CoverWorker::new(SmtcArtworkSource, ImgDbUploader::new())
-                .map_err(AppError::ArtworkWorkerSpawn)?,
-        )
+        match ImgDbUploader::new() {
+            Ok(uploader) => match CoverWorker::new(SmtcArtworkSource, uploader) {
+                Ok(worker) => Some(worker),
+                Err(error) => {
+                    warn!(%error, "could not start artwork worker; continuing without cover art");
+                    None
+                }
+            },
+            Err(error) => {
+                warn!(%error, "could not initialize artwork TLS; continuing without cover art");
+                None
+            }
+        }
     } else {
         None
     };

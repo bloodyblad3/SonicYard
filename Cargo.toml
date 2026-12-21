@@ -29,6 +29,7 @@ windows = { version = "0.61", features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+native-tls = "0.2"
 ureq = { version = "2.12", default-features = false, features = ["native-tls"] }
 
 [profile.release]

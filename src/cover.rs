@@ -1,6 +1,9 @@
 use std::{
     io::{Read, Write},
-    sync::mpsc::{self, Receiver, SyncSender},
+    sync::{
+        mpsc::{self, Receiver, SyncSender},
+        Arc,
+    },
     thread::{self, JoinHandle},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -108,20 +111,16 @@ pub struct ImgDbUploader {
 }
 
 impl ImgDbUploader {
-    pub fn new() -> Self {
-        Self::default()
-    }
-}
-
-impl Default for ImgDbUploader {
-    fn default() -> Self {
+    pub fn new() -> Result<Self, native_tls::Error> {
+        let tls_connector = native_tls::TlsConnector::new()?;
         let agent = ureq::AgentBuilder::new()
             .https_only(true)
             .redirects(0)
             .timeout(Duration::from_secs(8))
             .max_idle_connections(0)
+            .tls_connector(Arc::new(tls_connector))
             .build();
-        Self { agent }
+        Ok(Self { agent })
     }
 }
 
