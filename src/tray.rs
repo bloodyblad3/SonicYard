@@ -76,16 +76,18 @@ pub fn run(stopping: Arc<AtomicBool>) -> Result<()> {
     let tooltip = "SonicYard".encode_utf16().collect::<Vec<_>>();
     data.szTip[..tooltip.len()].copy_from_slice(&tooltip);
     if !unsafe { Shell_NotifyIconW(NIM_ADD, &data) }.as_bool() {
+        let error = Error::from_win32();
         if let Err(error) = unsafe { DestroyWindow(hwnd) } {
             tracing::warn!(%error, "could not destroy tray window after icon registration failed");
         }
-        return Err(Error::from_win32());
+        return Err(error);
     }
 
     let mut message = MSG::default();
     loop {
         let received = unsafe { GetMessageW(&mut message, None, 0, 0) };
         if received.0 == -1 {
+            let error = Error::from_win32();
             stopping.store(true, Ordering::Release);
             unsafe {
                 if !Shell_NotifyIconW(NIM_DELETE, &data).as_bool() {
@@ -95,7 +97,7 @@ pub fn run(stopping: Arc<AtomicBool>) -> Result<()> {
                     tracing::warn!(%error, "could not destroy tray window");
                 }
             }
-            return Err(Error::from_win32());
+            return Err(error);
         }
         if received.0 == 0 {
             break;

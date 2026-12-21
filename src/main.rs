@@ -7,7 +7,7 @@ fn main() -> anyhow::Result<()> {
         .init();
 
     let config = sonicyard::app::Config::from_args(std::env::args().skip(1))?;
-    sonicyard::app::run(config)
+    Ok(sonicyard::app::run(config)?)
 }
 
 #[cfg(not(windows))]
