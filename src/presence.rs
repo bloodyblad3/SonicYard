@@ -295,7 +295,8 @@ mod tests {
     fn search_url_bounds_long_encoded_queries() {
         let url = yandex_search_url(&"Ё".repeat(500));
 
-        assert!(        url.len()
-            <= "https://music.yandex.ru/search?text=".len() + MAX_ENCODED_QUERY_BYTES);
+        assert!(
+            url.len() <= "https://music.yandex.ru/search?text=".len() + MAX_ENCODED_QUERY_BYTES
+        );
     }
 }
