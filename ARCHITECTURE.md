@@ -25,8 +25,9 @@ SMTC exposes current media properties, playback state and timeline information.
 Its manager also exposes session-change events, but enumerating matching
 sessions every 1.5 seconds keeps this first adapter synchronous and small.
 Discord IPC is local named-pipe I/O, not network polling. Keep the pipe open
-for the lifetime of the app and publish only when the track or play/pause state
-changes; Discord timestamps render progress without periodic updates.
+for the lifetime of the app and publish only when the track, play/pause state,
+or available cover URL changes; Discord timestamps render progress without
+periodic updates.
 
 The adapter checks Windows' current session first, then scans the other SMTC
 sessions for the configured source. A matching Playing session takes priority
@@ -51,35 +52,36 @@ original image bytes are not re-encoded, so embedded metadata is not stripped.
   exposes media metadata and timeline. Linux/MPRIS is out of scope for this
   Windows-first implementation.
 - Discord Rich Presence uses its documented local IPC pipe rather than the
-  deprecated localhost WebSocket or a third-party SDK. Discord still needs to
-  be running, and an Application ID is required.
+  deprecated localhost WebSocket or a third-party SDK.   Discord still needs to be running, and an Application ID is required.
 - The activity name is set to `artist — track`; title and artist are also
-  supplied in the separate `details` and `state` fields. The RPC response
-  confirms Discord accepts the activity payload, but the latest visual
-  rendering still needs confirmation in the Discord client.
+  supplied in the separate `details` and `state` fields. Runtime testing
+  confirmed Discord accepted the activity payload and uploaded cover URL;
+  visual rendering in the Discord client still needs confirmation.
 - Per-track artwork is opt-in. A synchronous `ureq` client using Windows'
   native TLS runs only in the dedicated artwork thread; no image library or
   async runtime is added. Only `imgdb.io` is used to limit external recipients.
 - SMTC does not expose a Yandex track ID or artwork URL. The optional
   button opens a Yandex Music search URL made from artist and title; it cannot
   guarantee an exact track match. It is HTTPS, not localhost or a custom
-  scheme. If Discord rejects the button payload, retry the status without the
-  button. There is no confirmed Rich Presence URL scheme allowlist or documented
-  string-size contract in the reviewed RPC reference; payload strings are
-  conservatively limited in code.
+  scheme. If Discord rejects the optional button or cover, retry the status
+  without that feature. There is no confirmed Rich Presence URL scheme allowlist
+  or documented string-size contract in the reviewed RPC reference; payload
+  strings are conservatively limited in code.
 - Discord Rich Presence art uses Developer Portal asset keys in its supported
-  path. `mp:` remote-image handling is client-dependent and not documented as
-  stable; this app does not claim per-track cover display until a supported
-  source URL is available.
+  path. The app submits the uploaded HTTPS URL as `large_image`; Discord
+  accepted the activity, but actual image rendering was not visually verified.
+  `mp:` remote-image handling remains undocumented and client-dependent.
 
 ## Dependencies
 
 Keep the runtime synchronous. Use `windows` for SMTC, thumbnail streams and the
 Win32 tray/message loop, `ureq` only for opt-in bounded HTTPS artwork upload,
-`serde_json` for Discord RPC, `tracing` and `tracing-subscriber` for diagnostics,
-`thiserror` in library code, and `anyhow` at the executable boundary. Avoid
-Yandex API tokens, async runtimes and image decoders. Each dependency's actual
-resolved version and feature set belongs in `Cargo.lock` and `AUDIT.md`.
+and `native-tls` to configure the Windows TLS connector when ureq's built-in
+TLS features are disabled. Use `serde_json` for Discord RPC, `tracing` and
+`tracing-subscriber` for diagnostics, `thiserror` in library code, and `anyhow`
+at the executable boundary. Avoid Yandex API tokens, async runtimes and image
+decoders. Each dependency's actual resolved version and feature set belongs in
+`Cargo.lock` and `AUDIT.md`.
 
 ## Release profile
 
