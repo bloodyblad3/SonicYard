@@ -16,13 +16,20 @@
 ## Quality and supply chain
 
 - Local `cargo`, `rustc`, and `rustup` were not available in the environment.
-  Windows GitHub Actions validation is configured, but results are pending.
-- `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, and
-  `cargo test --all-targets`: not yet verified successfully.
-- `cargo audit` and `cargo deny`: not yet run.
-- Dependency versions and licenses are not audited until the lockfile and
-  checks are generated.
-- Release size has not been measured.
+  Windows GitHub Actions is the validation environment.
+- CI run `50793833117` passed `cargo fmt --all -- --check`,
+  `cargo clippy --all-targets -- -D warnings`, and `cargo test --all-targets`
+  (9 tests passed).
+- CI run `50797433053` passed `cargo audit`; its 48-crate lockfile scan
+  reported no known vulnerabilities.
+- `cargo deny check` passed advisory, ban, license, and source checks. It warns
+  about two versions each of `syn` and `windows-link`; these are distinct
+  transitive version requirements. The unpublished SonicYard package has no
+  license expression and is excluded from dependency license checks.
+- `deny.toml` allows only the encountered Apache-2.0, MIT, and Unicode-3.0
+  licenses; unknown sources are denied.
+- Windows release build passed. `target/release/sonicyard.exe` measured
+  912,384 bytes (about 891 KiB). This is file size, not a `cargo bloat` report.
 
 ## Runtime measurements
 
