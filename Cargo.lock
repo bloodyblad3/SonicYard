@@ -537,6 +537,7 @@ name = "sonicyard"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "native-tls",
  "serde_json",
  "thiserror",
  "tracing",
