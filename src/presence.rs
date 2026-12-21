@@ -74,11 +74,12 @@ impl DiscordIpc {
         &mut self,
         playback: Option<&Playback>,
         share_button: bool,
+        include_cover: bool,
     ) -> Result<(), PresenceError> {
         if self.pipe.is_none() {
             self.pipe = Some(self.connect()?);
         }
-        let activity = playback.map(|item| activity_payload(item, share_button));
+        let activity = playback.map(|item| activity_payload(item, share_button, include_cover));
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or(Duration::ZERO)
@@ -125,26 +126,46 @@ impl DiscordIpc {
 
 impl PresencePublisher for DiscordIpc {
     fn publish(&mut self, playback: Option<&Playback>) -> Result<(), PresenceError> {
-        let share_button = self.share_button;
-        match self.set_activity(playback, share_button) {
-            Err(error) if share_button => {
-                tracing::warn!(
-                    %error,
-                    "Discord rejected activity with the optional share button; retrying without it"
-                );
-                self.set_activity(playback, false)
+        let mut share_button = self.share_button;
+        let mut include_cover = playback.is_some_and(|item| item.track.cover_url.is_some());
+
+        loop {
+            match self.set_activity(playback, share_button, include_cover) {
+                Ok(()) => return Ok(()),
+                Err(error) if share_button => {
+                    tracing::warn!(
+                        %error,
+                        "Discord rejected activity with the optional share button; retrying without it"
+                    );
+                    share_button = false;
+                }
+                Err(error) if include_cover => {
+                    tracing::warn!(
+                        %error,
+                        "Discord rejected activity with optional cover art; retrying without it"
+                    );
+                    include_cover = false;
+                }
+                Err(error) => return Err(error),
             }
-            result => result,
         }
     }
 }
 
-fn activity_payload(playback: &Playback, share_button: bool) -> Value {
+fn activity_payload(playback: &Playback, share_button: bool, include_cover: bool) -> Value {
     let mut activity = json!({
         "type": 2,
+        "name": truncate(
+            &format!("{} — {}", playback.track.artist, playback.track.title),
+            MAX_TEXT_CHARS
+        ),
         "details": truncate(&playback.track.title, MAX_TEXT_CHARS),
         "state": truncate(&playback.track.artist, MAX_TEXT_CHARS)
     });
+
+    if let Some(cover_url) = playback.track.cover_url.as_ref().filter(|_| include_cover) {
+        activity["assets"] = json!({ "large_image": cover_url });
+    }
 
     if playback.state == PlaybackState::Playing {
         let now = SystemTime::now()
@@ -273,10 +294,11 @@ mod tests {
             source_id: "YandexMusic".to_owned(),
         };
 
-        let without_button = activity_payload(&playback, false);
-        let with_button = activity_payload(&playback, true);
+        let without_button = activity_payload(&playback, false, true);
+        let with_button = activity_payload(&playback, true, true);
 
         assert!(without_button.get("buttons").is_none());
+        assert_eq!(with_button["name"], "Исполнитель — Название");
         assert_eq!(
             with_button["buttons"][0]["url"],
             "https://music.yandex.ru/search?text=%D0%98%D1%81%D0%BF%D0%BE%D0%BB%D0%BD%D0%B8%D1%82%D0%B5%D0%BB%D1%8C%20%D0%9D%D0%B0%D0%B7%D0%B2%D0%B0%D0%BD%D0%B8%D0%B5"
@@ -298,5 +320,49 @@ mod tests {
         assert!(
             url.len() <= "https://music.yandex.ru/search?text=".len() + MAX_ENCODED_QUERY_BYTES
         );
+    }
+
+    #[test]
+    fn publishes_an_available_cover_url_as_the_large_image() {
+        let mut playback = Playback {
+            track: crate::domain::Track {
+                title: "Название".to_owned(),
+                artist: "Исполнитель".to_owned(),
+                cover_url: Some("https://imgdb.io/abc.jpg".to_owned()),
+            },
+            state: PlaybackState::Playing,
+            position: Duration::from_secs(5),
+            duration: Some(Duration::from_secs(60)),
+            source_id: "YandexMusic".to_owned(),
+        };
+
+        assert_eq!(
+            activity_payload(&playback, false, true)["assets"]["large_image"],
+            "https://imgdb.io/abc.jpg"
+        );
+        playback.track.cover_url = None;
+        assert!(activity_payload(&playback, false, true)
+            .get("assets")
+            .is_none());
+    }
+
+    #[test]
+    fn activity_can_fall_back_without_cover_while_preserving_the_track() {
+        let playback = Playback {
+            track: crate::domain::Track {
+                title: "Название".to_owned(),
+                artist: "Исполнитель".to_owned(),
+                cover_url: Some("https://imgdb.io/abc.jpg".to_owned()),
+            },
+            state: PlaybackState::Playing,
+            position: Duration::from_secs(5),
+            duration: Some(Duration::from_secs(60)),
+            source_id: "YandexMusic".to_owned(),
+        };
+        let activity = activity_payload(&playback, true, false);
+
+        assert_eq!(activity["name"], "Исполнитель — Название");
+        assert!(activity.get("assets").is_none());
+        assert!(activity.get("buttons").is_some());
     }
 }

@@ -27,7 +27,7 @@
   track resolution is not guaranteed.
 
 ## Performance
-- [x] Measure release binary size in Windows CI (911,360 bytes).
+- [x] Measure release binary size in Windows CI (latest branch: 1,374,208 bytes).
 - [x] Measure playback RAM and CPU on a Windows host; results are in
   `AUDIT.md`.
 - [ ] Measure RAM and CPU with no active playback.
@@ -38,3 +38,25 @@
 
 ## README
 - [x] Document setup, usage, architecture, measured performance and limitations.
+
+## Second review: open problems
+- [x] Inspect `FozerG/WinYandexMusicRPC`: catalog search returns a track's
+  `cover_uri`; the fallback reads and normalizes the SMTC thumbnail, then
+  uploads it to short-lived public image hosts. The reference caches results
+  and runs lookup/upload outside its media polling loop.
+- [x] Set the Discord activity name to `artist — track`; keep title and artist
+  in the separate details/state fields.
+- [x] Search all matching SMTC sessions, preferring a matching Playing session
+  over a paused current session.
+- [x] Guard startup with a Windows named mutex so only one tray instance runs.
+- [x] Add per-track artwork as explicit opt-in via `--share-cover`. Read the
+  exact current SMTC thumbnail on a bounded worker, validate size and image
+  header, upload once per track to `imgdb.io`, and fall back without art if
+  Discord rejects the URL. Runtime testing confirmed upload and RPC acceptance.
+- [ ] Use a canonical Yandex track URL when a reliable track match is available.
+  SMTC exposes no track ID; the HTTPS search URL remains the honest fallback.
+- [x] Add activity-name and cover-fallback regression tests; update the audit
+  and README. Windows CI run `50809422857` passed format, Clippy, 17 tests,
+  audit, deny, and release build.
+- [ ] Visually confirm the activity name in the Discord client. Discord accepted
+  the RPC update, but the activity text was not exposed by the UI text query.

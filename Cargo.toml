@@ -19,13 +19,18 @@ tracing = "0.1"
 windows = { version = "0.61", features = [
     "Foundation",
     "Media_Control",
+    "Storage_Streams",
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_System_LibraryLoader",
+    "Win32_System_Threading",
     "Win32_System_WinRT",
+    "Win32_Security",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+native-tls = "0.2"
+ureq = { version = "2.12", default-features = false, features = ["native-tls"] }
 
 [profile.release]
 opt-level = 3

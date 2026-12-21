@@ -5,14 +5,34 @@
 - Implemented layers: `domain`, `PlaybackSource`/Windows SMTC, Discord IPC
   `PresencePublisher`, app coordinator and Win32 tray/message loop.
 - The domain has no platform, Discord or Yandex dependencies.
-- Polling is 1.5 seconds; Discord IPC is updated only when track identity or
-  play/pause state changes. The first state, including no playback, is now
-  published once. No Yandex API or external image request is made.
+- Polling is 1.5 seconds; Discord IPC is updated only when track identity,
+  play/pause state, or cover URL changes. The first state, including no
+  playback, is published once. The default configuration makes no remote
+  requests. With `--share-cover`, one bounded upload is made per current track.
 - Runtime testing found the SMTC app identity `Яндекс Музыка.exe`; the previous
-  English-only `yandex` filter excluded it. The default matcher now recognizes
-  the Russian alias.
-- SMTC's thumbnail is a stream, not a public URL. Per-track cover publication
-  is not implemented. Track IDs are also unavailable from the selected source.
+  English-only `yandex` filter excluded it. The default matcher recognizes the
+  Russian alias. The updated adapter checks the current session first and then
+  scans other SMTC sessions, preferring a matching Playing session.
+- The Discord activity name is now `artist — track`; the title and artist
+  remain in the `details` and `state` fields. Runtime testing confirmed that
+  Discord accepted the activity payload and uploaded cover URL; visual
+  rendering in the client still needs confirmation.
+- A named Windows mutex now prevents multiple SonicYard tray processes.
+  Launching a second copy during runtime testing exited successfully without
+  creating a second process.
+- Per-track cover publication is opt-in via `--share-cover`. The source worker
+  reads a thumbnail only for the exact current source/title/artist match; the
+  uploader accepts JPEG/PNG/GIF/WebP headers up to 8 MiB and uses a bounded
+  background worker. It posts once per track to `imgdb.io`, requests a
+  one-hour expiry, uses HTTPS with redirects disabled and an eight-second
+  timeout, and caches only the last result. Runtime testing confirmed an
+  upload. If Discord rejects an optional cover URL, SonicYard retries without
+  cover art. The public upload sends original bytes without decoding or
+  stripping metadata; the host's actual retention policy was not independently
+  verified. The first runtime attempt exposed that ureq's native TLS feature
+  also requires an explicitly configured connector; this was added and the
+  subsequent upload succeeded. The flag is off by default.
+- Track IDs remain unavailable from SMTC.
 - Browser media identity is process-level; separate tabs cannot be reliably
   identified. `--source-match` is an explicit user filter, not proof the tab is
   Yandex Music.
@@ -21,33 +41,34 @@
 
 - Local `cargo`, `rustc`, and `rustup` were not available in the environment.
   Windows GitHub Actions is the validation environment.
-- CI run `50801930968` passed `cargo fmt --all -- --check`,
-  `cargo clippy --all-targets -- -D warnings`, and `cargo test --all-targets`
-  (11 tests passed).
-- CI run `50797433053` passed `cargo audit`; its 48-crate lockfile scan
-  reported no known vulnerabilities.
-- `cargo deny check` passed advisory, ban, license, and source checks. It warns
-  about two versions each of `syn` and `windows-link`; these are distinct
-  transitive version requirements. The unpublished SonicYard package has no
-  license expression and is excluded from dependency license checks.
+- Latest complete Windows CI run `50809422857` passed format, Clippy, tests
+  (17 passed), `cargo audit`, `cargo deny check`, and the Windows release build.
+  `cargo audit` scanned 104 dependency crates without reported advisories.
+  `cargo deny` passed advisory, ban, license, and source checks, with duplicate
+  version warnings for `syn` and `windows-link`. The release executable
+  measured 1,374,208 bytes.
+- `cargo deny` reports two versions each of `syn` and `windows-link`; these are
+  distinct transitive version requirements. The unpublished SonicYard package
+  has no license expression and is excluded from dependency license checks.
 - `deny.toml` allows only the encountered Apache-2.0, MIT, and Unicode-3.0
   licenses; unknown sources are denied.
-- Windows release build passed. `target/release/sonicyard.exe` measured
-  911,360 bytes (about 890 KiB). This is file size, not a `cargo bloat` report.
+- The 1,374,208-byte result is the executable file size, not a `cargo bloat`
+  report.
 
 ## Runtime measurements
 
 | State | RAM | CPU |
 |---|---:|---:|
 | No active playback | Not measured | Not measured |
-| Yandex playback, 30-second sample | 13.65–13.76 MiB working set | 0.0156 CPU-seconds total; 0.0043% of total logical-processor capacity |
+| TLS-enabled release after status and artwork upload, 30-second sample | 19.11 MiB working set | 0.0156 CPU-seconds; 0.0043% of 12 logical-processor capacity |
 
-Measurement was taken on the current Windows host while the Yandex Music SMTC
-session reported `Playing`. The app logged a successful publish; Discord IPC
-returned `READY` and accepted `SET_ACTIVITY` without an error. This verifies
-the RPC exchange, not a visual screenshot of the Discord client. The no-playback
-sample was not taken to avoid interrupting user playback. CPU percentage is
-normalized by the host's logical processor count.
+The latest measurement was taken on the current Windows host after the app
+logged a successful Discord publish and image upload. The exact SMTC state
+(`Playing` versus `Paused`) was not captured concurrently. Discord IPC returned
+`READY` and accepted `SET_ACTIVITY`; this verifies the RPC exchange, not a
+visual screenshot of the Discord client. CPU percentage is normalized by the
+host's logical processor count. The no-playback sample was not taken to avoid
+interrupting user playback.
 
 ## Discord and link constraints
 
@@ -56,7 +77,8 @@ normalized by the host's logical processor count.
   or activity-string length contract. The implementation uses one HTTPS button
   and caps display strings (128 characters) and button text (32 characters).
 - Remote-image `mp:` handling is not documented as stable. A static Developer
-  Portal asset cannot provide arbitrary per-track artwork.
+  Portal asset cannot provide arbitrary per-track artwork. The live Discord IPC
+  accepted the uploaded HTTPS URL, but image rendering was not visually checked.
 - The share button opens a Yandex HTTPS search URL, not a track-ID URL. Discord
   rejection causes a retry without the button; exact-track sharing is not
   guaranteed.
@@ -65,13 +87,34 @@ normalized by the host's logical processor count.
   and their terms/compatibility risks.
 - [Yandex Music Terms of Use](https://yandex.ru/legal/music_termsofuse/) state
   that the service and its materials are for personal, non-commercial use and
-  that the materials/database are protected. SonicYard does not download,
-  redistribute, or proxy Yandex artwork/audio; this is a technical audit, not a
-  legal opinion.
+  that the materials/database are protected. With explicit `--share-cover`
+  opt-in, SonicYard sends the current SMTC thumbnail to an external public
+  image host; this may have copyright or terms-of-use implications. This is a
+  technical audit, not a legal opinion.
 - Discord's current RPC reference describes approved-tester restrictions and
   AUTHORIZE/AUTHENTICATE commands. SonicYard currently sends the IPC handshake
   and SET_ACTIVITY only; real-client authorization and tester eligibility have
   not been verified and may block use.
+
+## Cover research: [FozerG/WinYandexMusicRPC](https://github.com/FozerG/WinYandexMusicRPC)
+
+- The reference first searches Yandex Music by title/artist, chooses a
+  metadata-matching result, and uses `og_image` or `cover_uri`, expanding the
+  image path to a 400x400 rendition. It caches metadata and cover lookups.
+- Its fallback reads the SMTC thumbnail stream, normalizes it to JPEG at up to
+  512 pixels, then uploads it to short-lived public image hosts (including
+  `imgdb.io`, `Uguu`, and `Img4.you`). It uses bounded caching and avoids
+  duplicate in-flight uploads. This can make Discord display dynamic art, but
+  it transmits the user's currently playing artwork to external services.
+- SonicYard's request to `https://api.music.yandex.net/search` returned HTTP
+  451 in this environment. The Yandex web search page returned HTTP 200, but
+  its returned HTML did not expose a matching result's cover metadata.
+- The direct catalog path is not enabled because it is not currently
+  verifiable here. The SMTC-thumbnail upload path is available only with
+  explicit user opt-in because it discloses image bytes to an external host.
+- The reference can resolve a candidate track by search, but this does not
+  prove an exact match for every title/artist pair. SonicYard retains its HTTPS
+  search link until a reliable track ID is available.
 
 Research references: [SMTC manager](https://learn.microsoft.com/en-us/uwp/api/windows.media.control.globalsystemmediatransportcontrolssessionmanager),
 [SMTC media properties](https://learn.microsoft.com/en-us/uwp/api/windows.media.control.globalsystemmediatransportcontrolssession.trygetmediapropertiesasync),
@@ -84,7 +127,9 @@ Research references: [SMTC manager](https://learn.microsoft.com/en-us/uwp/api/wi
 
 | Crate | Purpose | Alternative / reason |
 |---|---|---|
-| `windows` | SMTC and Win32 tray/message loop | Native Windows APIs; avoids a cross-platform GUI stack for this Windows-only target. |
+| `windows` | SMTC, thumbnail streams and Win32 tray/message loop | Native Windows APIs; avoids a cross-platform GUI stack for this Windows-only target. |
+| `ureq` | HTTPS artwork upload, only with `--share-cover` | Synchronous, timeout-bounded client; less runtime overhead than adding an async stack. |
+| `native-tls` | Explicit TLS connector for ureq on Windows | Uses the platform TLS provider; required because ureq's default TLS features are disabled. |
 | `serde_json` | Encode and decode Discord IPC JSON frames | Discord RPC wire format uses JSON; no extra RPC framework. |
 | `tracing`, `tracing-subscriber` | Structured diagnostics and environment filter | Standard synchronous logging without a runtime. |
 | `thiserror` | Typed library errors | Avoids opaque strings at adapter boundaries. |
