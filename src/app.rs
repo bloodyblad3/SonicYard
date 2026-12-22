@@ -187,6 +187,7 @@ fn monitor_loop(config: Config, stopping: Arc<AtomicBool>, cover_worker: Option<
     let mut publisher = DiscordIpc::new(config.application_id, config.share_button);
     let mut last_key = None;
     let mut last_attempt = None;
+    let mut last_published = None;
     let mut paused_position = PausedPosition::default();
     let mut cover_key = None;
     let mut cover_url = None;
@@ -282,6 +283,7 @@ fn monitor_loop(config: Config, stopping: Arc<AtomicBool>, cover_worker: Option<
             playback.as_ref(),
             &mut last_key,
             &mut last_attempt,
+            &mut last_published,
             Instant::now(),
         );
         thread::sleep(SAMPLE_INTERVAL);
@@ -366,6 +368,7 @@ fn publish_if_changed(
     playback: Option<&Playback>,
     last_key: &mut Option<PresenceKey>,
     last_attempt: &mut Option<Instant>,
+    last_published: &mut Option<Instant>,
     now: Instant,
 ) {
     let key = playback.map(|item| {
@@ -379,7 +382,9 @@ fn publish_if_changed(
         )
     });
     let changed = last_key.as_ref() != Some(&key);
-    if !changed {
+    let refresh_paused = playback.is_some_and(|item| item.state == PlaybackState::Paused)
+        && last_published.is_some_and(|last| now.duration_since(last) >= SAMPLE_INTERVAL);
+    if !changed && !refresh_paused {
         return;
     }
     if last_attempt.is_some_and(|attempt| now.duration_since(attempt) < RETRY_INTERVAL) {
@@ -403,6 +408,7 @@ fn publish_if_changed(
             }
             *last_key = Some(key);
             *last_attempt = None;
+            *last_published = Some(now);
         }
         Err(error) => {
             warn!(%error, "could not publish Discord activity");
@@ -493,6 +499,7 @@ mod tests {
         let mut publisher = MockPublisher::default();
         let mut last_key = None;
         let mut last_attempt = None;
+        let mut last_published = None;
         let current = playback();
         let now = Instant::now();
 
@@ -501,6 +508,7 @@ mod tests {
             Some(&current),
             &mut last_key,
             &mut last_attempt,
+            &mut last_published,
             now,
         );
         publish_if_changed(
@@ -508,6 +516,7 @@ mod tests {
             Some(&current),
             &mut last_key,
             &mut last_attempt,
+            &mut last_published,
             now + SAMPLE_INTERVAL,
         );
 
@@ -519,14 +528,23 @@ mod tests {
         let mut publisher = MockPublisher::default();
         let mut last_key = None;
         let mut last_attempt = None;
+        let mut last_published = None;
         let now = Instant::now();
 
-        publish_if_changed(&mut publisher, None, &mut last_key, &mut last_attempt, now);
         publish_if_changed(
             &mut publisher,
             None,
             &mut last_key,
             &mut last_attempt,
+            &mut last_published,
+            now,
+        );
+        publish_if_changed(
+            &mut publisher,
+            None,
+            &mut last_key,
+            &mut last_attempt,
+            &mut last_published,
             now + SAMPLE_INTERVAL,
         );
 
@@ -656,6 +674,7 @@ mod tests {
         let mut publisher = MockPublisher::default();
         let mut last_key = None;
         let mut last_attempt = None;
+        let mut last_published = None;
         let now = Instant::now();
         let mut paused = playback();
         paused.state = PlaybackState::Paused;
@@ -665,6 +684,7 @@ mod tests {
             Some(&paused),
             &mut last_key,
             &mut last_attempt,
+            &mut last_published,
             now,
         );
         publish_if_changed(
@@ -672,6 +692,7 @@ mod tests {
             None,
             &mut last_key,
             &mut last_attempt,
+            &mut last_published,
             now + SAMPLE_INTERVAL,
         );
 
@@ -682,25 +703,31 @@ mod tests {
     }
 
     #[test]
-    fn paused_activity_is_published_once_without_restarting_its_clock() {
+    fn paused_activity_refreshes_timestamps_from_the_frozen_position() {
         let mut publisher = MockPublisher::default();
         let mut last_key = None;
         let mut last_attempt = None;
+        let mut last_published = None;
         let now = Instant::now();
         let mut paused = playback();
         paused.state = PlaybackState::Paused;
 
-        for offset in [Duration::ZERO, Duration::from_secs(30)] {
+        for offset in [
+            Duration::ZERO,
+            Duration::from_millis(500),
+            Duration::from_secs(1),
+        ] {
             publish_if_changed(
                 &mut publisher,
                 Some(&paused),
                 &mut last_key,
                 &mut last_attempt,
+                &mut last_published,
                 now + offset,
             );
         }
 
-        assert_eq!(publisher.updates.len(), 1);
+        assert_eq!(publisher.updates.len(), 2);
         assert_eq!(
             publisher.updates[0],
             Some(("Artist".to_owned(), "Song".to_owned()))

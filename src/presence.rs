@@ -6,7 +6,7 @@ use std::{
 
 use serde_json::{json, Value};
 
-use crate::domain::{Playback, PlaybackState};
+use crate::domain::Playback;
 
 const MAX_RPC_FRAME_BYTES: u32 = 1_048_576;
 const MAX_TEXT_CHARS: usize = 128;
@@ -198,15 +198,13 @@ fn activity_payload_at(
         activity["assets"] = json!({ "large_image": cover_url });
     }
 
-    if playback.state == PlaybackState::Playing {
-        let position_ms = playback.position.as_millis();
-        let start = now_ms.saturating_sub(position_ms);
-        let mut timestamps = json!({ "start": start });
-        if let Some(duration) = playback.duration {
-            timestamps["end"] = json!(start.saturating_add(duration.as_millis()));
-        }
-        activity["timestamps"] = timestamps;
+    let position_ms = playback.position.as_millis();
+    let start = now_ms.saturating_sub(position_ms);
+    let mut timestamps = json!({ "start": start });
+    if let Some(duration) = playback.duration {
+        timestamps["end"] = json!(start.saturating_add(duration.as_millis()));
     }
+    activity["timestamps"] = timestamps;
 
     if share_button {
         let query = format!("{} {}", playback.track.artist, playback.track.title);
@@ -289,6 +287,7 @@ fn yandex_search_url(query: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::PlaybackState;
 
     #[test]
     fn writes_rpc_header_in_little_endian() {
@@ -429,7 +428,7 @@ mod tests {
     }
 
     #[test]
-    fn paused_activity_keeps_track_but_does_not_restart_the_progress_clock() {
+    fn paused_activity_keeps_the_frozen_track_position_in_its_timestamps() {
         let playback = Playback {
             track: crate::domain::Track {
                 title: "Название".to_owned(),
@@ -449,7 +448,8 @@ mod tests {
         assert_eq!(paused["name"], "Исполнитель — Название");
         assert_eq!(paused["details"], "Название");
         assert_eq!(paused["state"], "Исполнитель");
-        assert!(paused.get("timestamps").is_none());
+        assert_eq!(paused["timestamps"]["start"], 9_917_000);
+        assert_eq!(paused["timestamps"]["end"], 13_582_000);
         assert!(playing.get("timestamps").is_some());
     }
 

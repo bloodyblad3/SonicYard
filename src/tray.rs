@@ -18,10 +18,11 @@ use windows::{
                 NIM_DELETE, NOTIFYICONDATAW,
             },
             WindowsAndMessaging::{
-                AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
-                DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW, LoadCursorW, LoadIconW,
-                MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
-                SetForegroundWindow, TrackPopupMenu, TranslateMessage, HICON, MB_ICONERROR, MB_OK,
+                AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
+                DestroyMenu, DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW,
+                LoadCursorW, LoadImageW, MessageBoxW, PostMessageW, PostQuitMessage,
+                RegisterClassW, RegisterWindowMessageW, SetForegroundWindow, TrackPopupMenu,
+                TranslateMessage, HICON, IMAGE_ICON, LR_DEFAULTCOLOR, MB_ICONERROR, MB_OK,
                 MF_CHECKED, MF_STRING, MSG, SW_SHOWNORMAL, TPM_RIGHTBUTTON, WINDOW_EX_STYLE,
                 WINDOW_STYLE, WM_APP, WM_COMMAND, WM_DESTROY, WM_NULL, WM_RBUTTONUP, WNDCLASSW,
             },
@@ -75,12 +76,19 @@ pub fn run(
         .set(taskbar_created)
         .map_err(|_| TrayError::CommandAlreadyInitialized)?;
     let cursor = unsafe { LoadCursorW(None, windows::Win32::UI::WindowsAndMessaging::IDC_ARROW)? };
-    let icon = unsafe {
-        LoadIconW(
-            Some(instance.into()),
-            PCWSTR(TRAY_ICON_RESOURCE as *const u16),
-        )?
-    };
+    let icon = HICON(
+        unsafe {
+            LoadImageW(
+                Some(instance.into()),
+                PCWSTR(TRAY_ICON_RESOURCE as *const u16),
+                IMAGE_ICON,
+                256,
+                256,
+                LR_DEFAULTCOLOR,
+            )?
+        }
+        .0 as _,
+    );
     TRAY_ICON
         .set(icon.0 as usize)
         .map_err(|_| TrayError::CommandAlreadyInitialized)?;
@@ -117,6 +125,9 @@ pub fn run(
         if let Err(error) = unsafe { DestroyWindow(hwnd) } {
             tracing::warn!(%error, "could not destroy tray window after icon registration failed");
         }
+        unsafe {
+            let _ = DestroyIcon(icon);
+        }
         return Err(error.into());
     }
 
@@ -133,6 +144,7 @@ pub fn run(
                 if let Err(error) = DestroyWindow(hwnd) {
                     tracing::warn!(%error, "could not destroy tray window");
                 }
+                let _ = DestroyIcon(icon);
             }
             return Err(error.into());
         }
@@ -153,6 +165,7 @@ pub fn run(
         if let Err(error) = DestroyWindow(hwnd) {
             tracing::warn!(%error, "could not destroy tray window");
         }
+        let _ = DestroyIcon(icon);
     }
     Ok(())
 }
