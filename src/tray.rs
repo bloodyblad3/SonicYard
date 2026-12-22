@@ -20,11 +20,12 @@ use windows::{
             WindowsAndMessaging::{
                 AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
                 DestroyMenu, DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW,
-                LoadCursorW, LoadImageW, MessageBoxW, PostMessageW, PostQuitMessage,
-                RegisterClassW, RegisterWindowMessageW, SetForegroundWindow, TrackPopupMenu,
-                TranslateMessage, HICON, IMAGE_ICON, LR_DEFAULTCOLOR, MB_ICONERROR, MB_OK,
-                MF_CHECKED, MF_STRING, MSG, SW_SHOWNORMAL, TPM_RIGHTBUTTON, WINDOW_EX_STYLE,
-                WINDOW_STYLE, WM_APP, WM_COMMAND, WM_DESTROY, WM_NULL, WM_RBUTTONUP, WNDCLASSW,
+                GetSystemMetrics, LoadCursorW, LoadImageW, MessageBoxW, PostMessageW,
+                PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SetForegroundWindow,
+                TrackPopupMenu, TranslateMessage, HICON, IMAGE_ICON, LR_DEFAULTCOLOR, MB_ICONERROR,
+                MB_OK, MF_CHECKED, MF_STRING, MSG, SM_CXSMICON, SM_CYSMICON, SW_SHOWNORMAL,
+                TPM_RIGHTBUTTON, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_COMMAND, WM_DESTROY,
+                WM_NULL, WM_RBUTTONUP, WNDCLASSW,
             },
         },
     },
@@ -76,14 +77,16 @@ pub fn run(
         .set(taskbar_created)
         .map_err(|_| TrayError::CommandAlreadyInitialized)?;
     let cursor = unsafe { LoadCursorW(None, windows::Win32::UI::WindowsAndMessaging::IDC_ARROW)? };
+    let icon_width = unsafe { GetSystemMetrics(SM_CXSMICON) }.max(24);
+    let icon_height = unsafe { GetSystemMetrics(SM_CYSMICON) }.max(24);
     let icon = HICON(
         unsafe {
             LoadImageW(
                 Some(instance.into()),
                 PCWSTR(TRAY_ICON_RESOURCE as *const u16),
                 IMAGE_ICON,
-                256,
-                256,
+                icon_width,
+                icon_height,
                 LR_DEFAULTCOLOR,
             )?
         }
