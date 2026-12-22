@@ -1,9 +1,5 @@
 fn main() {
-    for path in [
-        "assets/sonicyard.rc",
-        "assets/sonicyard.ico",
-        "assets/sonicyard-tray.ico",
-    ] {
+    for path in ["assets/sonicyard.rc", "assets/sonicyard.ico"] {
         println!("cargo:rerun-if-changed={path}");
     }
 

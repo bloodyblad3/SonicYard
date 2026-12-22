@@ -32,8 +32,7 @@ use windows::{
 const TRAY_MESSAGE: u32 = WM_APP + 1;
 const EXIT_COMMAND: usize = 1;
 const GITHUB_COMMAND: usize = 2;
-const LIGHT_TRAY_ICON_RESOURCE: usize = 1;
-const DARK_TRAY_ICON_RESOURCE: usize = 2;
+const TRAY_ICON_RESOURCE: usize = 1;
 const AUTOSTART_COMMAND_ID: usize = 3;
 static AUTOSTART_COMMAND_LINE: OnceLock<String> = OnceLock::new();
 static TASKBAR_CREATED: OnceLock<u32> = OnceLock::new();
@@ -76,8 +75,12 @@ pub fn run(
         .set(taskbar_created)
         .map_err(|_| TrayError::CommandAlreadyInitialized)?;
     let cursor = unsafe { LoadCursorW(None, windows::Win32::UI::WindowsAndMessaging::IDC_ARROW)? };
-    let resource_id = tray_icon_resource();
-    let icon = unsafe { LoadIconW(Some(instance.into()), PCWSTR(resource_id as *const u16))? };
+    let icon = unsafe {
+        LoadIconW(
+            Some(instance.into()),
+            PCWSTR(TRAY_ICON_RESOURCE as *const u16),
+        )?
+    };
     TRAY_ICON
         .set(icon.0 as usize)
         .map_err(|_| TrayError::CommandAlreadyInitialized)?;
@@ -217,17 +220,6 @@ unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
-    }
-}
-
-fn tray_icon_resource() -> usize {
-    use winreg::{enums::HKEY_CURRENT_USER, RegKey};
-
-    let personalize = RegKey::predef(HKEY_CURRENT_USER)
-        .open_subkey("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
-    match personalize.and_then(|key| key.get_value::<u32, _>("SystemUsesLightTheme")) {
-        Ok(0) => DARK_TRAY_ICON_RESOURCE,
-        Ok(_) | Err(_) => LIGHT_TRAY_ICON_RESOURCE,
     }
 }
 

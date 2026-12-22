@@ -26,7 +26,7 @@ const DEFAULT_APPLICATION_ID: &str = "1574187356003635310";
 
 const SAMPLE_INTERVAL: Duration = Duration::from_secs(1);
 const RETRY_INTERVAL: Duration = Duration::from_secs(5);
-const PAUSED_REFRESH_INTERVAL: Duration = Duration::from_millis(1_000);
+const PAUSE_TIMEOUT: Duration = Duration::from_secs(300);
 type PresenceKey = Option<(
     String,
     String,
@@ -43,7 +43,7 @@ pub enum ConfigError {
     #[error("unknown argument: {0}")]
     UnknownArgument(String),
     #[error(
-        "usage: sonicyard --discord-app-id ID [--no-share-button] [--share-cover]\n\
+        "usage: sonicyard [--discord-app-id ID] [--no-share-button] [--no-share-cover]\n\
          Alternatively set SONICYARD_DISCORD_APP_ID. \
          Only Yandex Music SMTC sessions are published."
     )]
@@ -80,7 +80,7 @@ impl Config {
                 .unwrap_or_else(|_| DEFAULT_APPLICATION_ID.to_owned()),
         );
         let mut share_button = true;
-        let mut share_cover = false;
+        let mut share_cover = true;
         let mut args = args.into_iter();
 
         while let Some(argument) = args.next() {
@@ -92,6 +92,7 @@ impl Config {
                 "--share-button" => share_button = true,
                 "--no-share-button" => share_button = false,
                 "--share-cover" => share_cover = true,
+                "--no-share-cover" => share_cover = false,
                 "--help" | "-h" => return Err(ConfigError::Help),
                 other => return Err(ConfigError::UnknownArgument(other.to_owned())),
             }
@@ -180,7 +181,6 @@ fn monitor_loop(config: Config, stopping: Arc<AtomicBool>, cover_worker: Option<
     let mut publisher = DiscordIpc::new(config.application_id, config.share_button);
     let mut last_key = None;
     let mut last_attempt = None;
-    let mut last_published_at = None;
     let mut paused_position = PausedPosition::default();
     let mut cover_key = None;
     let mut cover_url = None;
@@ -271,7 +271,6 @@ fn monitor_loop(config: Config, stopping: Arc<AtomicBool>, cover_worker: Option<
             playback.as_ref(),
             &mut last_key,
             &mut last_attempt,
-            &mut last_published_at,
             Instant::now(),
         );
         thread::sleep(SAMPLE_INTERVAL);
@@ -282,6 +281,7 @@ fn monitor_loop(config: Config, stopping: Arc<AtomicBool>, cover_worker: Option<
 struct PausedPosition {
     track: Option<(String, String, String)>,
     position: Option<Duration>,
+    paused_at: Option<Instant>,
 }
 
 impl PausedPosition {
@@ -289,13 +289,27 @@ impl PausedPosition {
         &mut self,
         sample: Result<Option<Playback>, E>,
     ) -> Result<Option<Playback>, E> {
-        sample.map(|playback| self.update(playback))
+        self.update_result_at(sample, Instant::now())
     }
 
+    fn update_result_at<E>(
+        &mut self,
+        sample: Result<Option<Playback>, E>,
+        now: Instant,
+    ) -> Result<Option<Playback>, E> {
+        sample.map(|playback| self.update_at(playback, now))
+    }
+
+    #[cfg(test)]
     fn update(&mut self, playback: Option<Playback>) -> Option<Playback> {
+        self.update_at(playback, Instant::now())
+    }
+
+    fn update_at(&mut self, playback: Option<Playback>, now: Instant) -> Option<Playback> {
         let Some(mut playback) = playback else {
             self.track = None;
             self.position = None;
+            self.paused_at = None;
             return None;
         };
         let identity = (
@@ -308,19 +322,28 @@ impl PausedPosition {
             PlaybackState::Playing => {
                 self.track = Some(identity);
                 self.position = None;
+                self.paused_at = None;
                 Some(playback)
             }
             PlaybackState::Paused => {
                 if self.track.as_ref() != Some(&identity) || self.position.is_none() {
                     self.position = Some(playback.position);
+                    self.paused_at = Some(now);
                 }
                 self.track = Some(identity);
+                if self
+                    .paused_at
+                    .is_some_and(|paused_at| now.duration_since(paused_at) >= PAUSE_TIMEOUT)
+                {
+                    return None;
+                }
                 playback.position = self.position.unwrap_or(playback.position);
                 Some(playback)
             }
             PlaybackState::Stopped | PlaybackState::Unknown => {
                 self.track = None;
                 self.position = None;
+                self.paused_at = None;
                 None
             }
         }
@@ -332,7 +355,6 @@ fn publish_if_changed(
     playback: Option<&Playback>,
     last_key: &mut Option<PresenceKey>,
     last_attempt: &mut Option<Instant>,
-    last_published_at: &mut Option<Instant>,
     now: Instant,
 ) {
     let key = playback.map(|item| {
@@ -346,10 +368,7 @@ fn publish_if_changed(
         )
     });
     let changed = last_key.as_ref() != Some(&key);
-    let paused_refresh_due = playback.is_some_and(|item| item.state == PlaybackState::Paused)
-        && last_published_at
-            .is_none_or(|published_at| now.duration_since(published_at) >= PAUSED_REFRESH_INTERVAL);
-    if !changed && !paused_refresh_due {
+    if !changed {
         return;
     }
     if last_attempt.is_some_and(|attempt| now.duration_since(attempt) < RETRY_INTERVAL) {
@@ -362,7 +381,6 @@ fn publish_if_changed(
                 state = ?playback.map(|item| item.state),
                 position_ms = playback.map(|item| item.position.as_millis()),
                 changed,
-                paused_refresh_due,
                 "sent Discord Rich Presence update"
             );
             if changed {
@@ -374,7 +392,6 @@ fn publish_if_changed(
             }
             *last_key = Some(key);
             *last_attempt = None;
-            *last_published_at = Some(now);
         }
         Err(error) => {
             warn!(%error, "could not publish Discord activity");
@@ -416,8 +433,11 @@ mod tests {
     }
 
     #[test]
-    fn artwork_upload_requires_the_explicit_flag() {
+    fn artwork_upload_is_enabled_by_default_and_can_be_disabled() {
         let args = ["--discord-app-id", "123"].map(str::to_owned);
+        assert!(Config::from_args(args).expect("configuration").share_cover);
+
+        let args = ["--discord-app-id", "123", "--no-share-cover"].map(str::to_owned);
         assert!(!Config::from_args(args).expect("configuration").share_cover);
 
         let args = ["--discord-app-id", "123", "--share-cover"].map(str::to_owned);
@@ -462,7 +482,6 @@ mod tests {
         let mut publisher = MockPublisher::default();
         let mut last_key = None;
         let mut last_attempt = None;
-        let mut last_published_at = None;
         let current = playback();
         let now = Instant::now();
 
@@ -471,7 +490,6 @@ mod tests {
             Some(&current),
             &mut last_key,
             &mut last_attempt,
-            &mut last_published_at,
             now,
         );
         publish_if_changed(
@@ -479,7 +497,6 @@ mod tests {
             Some(&current),
             &mut last_key,
             &mut last_attempt,
-            &mut last_published_at,
             now + SAMPLE_INTERVAL,
         );
 
@@ -491,23 +508,14 @@ mod tests {
         let mut publisher = MockPublisher::default();
         let mut last_key = None;
         let mut last_attempt = None;
-        let mut last_published_at = None;
         let now = Instant::now();
 
+        publish_if_changed(&mut publisher, None, &mut last_key, &mut last_attempt, now);
         publish_if_changed(
             &mut publisher,
             None,
             &mut last_key,
             &mut last_attempt,
-            &mut last_published_at,
-            now,
-        );
-        publish_if_changed(
-            &mut publisher,
-            None,
-            &mut last_key,
-            &mut last_attempt,
-            &mut last_published_at,
             now + SAMPLE_INTERVAL,
         );
 
@@ -565,6 +573,30 @@ mod tests {
     }
 
     #[test]
+    fn pause_expires_after_five_minutes_and_resume_restores_presence() {
+        let mut tracker = PausedPosition::default();
+        let started = Instant::now();
+        let mut paused = playback();
+        paused.state = PlaybackState::Paused;
+
+        assert!(tracker.update_at(Some(paused.clone()), started).is_some());
+        assert!(tracker
+            .update_at(
+                Some(paused.clone()),
+                started + PAUSE_TIMEOUT - SAMPLE_INTERVAL
+            )
+            .is_some());
+        assert!(tracker
+            .update_at(Some(paused.clone()), started + PAUSE_TIMEOUT)
+            .is_none());
+
+        paused.state = PlaybackState::Playing;
+        assert!(tracker
+            .update_at(Some(paused), started + PAUSE_TIMEOUT + SAMPLE_INTERVAL)
+            .is_some());
+    }
+
+    #[test]
     fn stopped_unknown_and_missing_sessions_clear_the_pause_snapshot() {
         let mut tracker = PausedPosition::default();
         let mut stopped = playback();
@@ -613,7 +645,6 @@ mod tests {
         let mut publisher = MockPublisher::default();
         let mut last_key = None;
         let mut last_attempt = None;
-        let mut last_published_at = None;
         let now = Instant::now();
         let mut paused = playback();
         paused.state = PlaybackState::Paused;
@@ -623,7 +654,6 @@ mod tests {
             Some(&paused),
             &mut last_key,
             &mut last_attempt,
-            &mut last_published_at,
             now,
         );
         publish_if_changed(
@@ -631,7 +661,6 @@ mod tests {
             None,
             &mut last_key,
             &mut last_attempt,
-            &mut last_published_at,
             now + SAMPLE_INTERVAL,
         );
 
@@ -642,31 +671,28 @@ mod tests {
     }
 
     #[test]
-    fn refreshes_paused_timestamps_each_sample_without_changing_track_text() {
+    fn paused_activity_is_published_once_without_restarting_its_clock() {
         let mut publisher = MockPublisher::default();
         let mut last_key = None;
         let mut last_attempt = None;
-        let mut last_published_at = None;
         let now = Instant::now();
         let mut paused = playback();
         paused.state = PlaybackState::Paused;
 
-        for offset in [Duration::ZERO, PAUSED_REFRESH_INTERVAL] {
+        for offset in [Duration::ZERO, Duration::from_secs(30)] {
             publish_if_changed(
                 &mut publisher,
                 Some(&paused),
                 &mut last_key,
                 &mut last_attempt,
-                &mut last_published_at,
                 now + offset,
             );
         }
 
-        assert_eq!(publisher.updates.len(), 2);
+        assert_eq!(publisher.updates.len(), 1);
         assert_eq!(
             publisher.updates[0],
             Some(("Artist".to_owned(), "Song".to_owned()))
         );
-        assert_eq!(publisher.updates[0], publisher.updates[1]);
     }
 }

@@ -58,6 +58,8 @@ pub fn command_line(
     }
     if share_cover {
         command.push_str(" --share-cover");
+    } else {
+        command.push_str(" --no-share-cover");
     }
     command
 }
@@ -111,10 +113,10 @@ mod tests {
     }
 
     #[test]
-    fn startup_command_omits_default_options() {
+    fn startup_command_preserves_disabled_cover_option() {
         assert_eq!(
             command_line(Path::new(r"C:\SonicYard\sonicyard.exe"), "123", true, false),
-            r#""C:\SonicYard\sonicyard.exe" --discord-app-id "123""#
+            r#""C:\SonicYard\sonicyard.exe" --discord-app-id "123" --no-share-cover"#
         );
     }
 

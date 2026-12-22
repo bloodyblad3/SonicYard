@@ -198,10 +198,7 @@ fn activity_payload_at(
         activity["assets"] = json!({ "large_image": cover_url });
     }
 
-    if matches!(
-        playback.state,
-        PlaybackState::Playing | PlaybackState::Paused
-    ) {
+    if playback.state == PlaybackState::Playing {
         let position_ms = playback.position.as_millis();
         let start = now_ms.saturating_sub(position_ms);
         let mut timestamps = json!({ "start": start });
@@ -432,7 +429,7 @@ mod tests {
     }
 
     #[test]
-    fn paused_activity_keeps_progress_timestamps_at_the_last_position() {
+    fn paused_activity_keeps_track_but_does_not_restart_the_progress_clock() {
         let playback = Playback {
             track: crate::domain::Track {
                 title: "Название".to_owned(),
@@ -448,18 +445,12 @@ mod tests {
         let mut playing_playback = playback.clone();
         playing_playback.state = PlaybackState::Playing;
         let playing = activity_payload_at(&playing_playback, false, false, 10_000_000);
-        let refreshed = activity_payload_at(&playback, false, false, 10_004_000);
 
         assert_eq!(paused["name"], "Исполнитель — Название");
         assert_eq!(paused["details"], "Название");
         assert_eq!(paused["state"], "Исполнитель");
-        assert_eq!(paused["name"], playing["name"]);
-        assert_eq!(paused["details"], playing["details"]);
-        assert_eq!(paused["state"], playing["state"]);
-        assert_eq!(paused["timestamps"]["start"], 9_917_000);
-        assert_eq!(paused["timestamps"]["end"], 13_582_000);
-        assert_eq!(refreshed["timestamps"]["start"], 9_921_000);
-        assert_eq!(refreshed["timestamps"]["end"], 13_586_000);
+        assert!(paused.get("timestamps").is_none());
+        assert!(playing.get("timestamps").is_some());
     }
 
     #[test]
