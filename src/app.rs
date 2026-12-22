@@ -125,11 +125,17 @@ pub fn run(config: Config) -> Result<(), AppError> {
     let monitor_stopping = Arc::clone(&stopping);
     let tray_config = config.clone();
     let cover_worker = if config.share_cover {
-        match ImgDbUploader::new() {
-            Ok(uploader) => match CoverWorker::new(SmtcArtworkSource, uploader) {
-                Ok(worker) => Some(worker),
+        match SmtcArtworkSource::new() {
+            Ok(artwork_source) => match ImgDbUploader::new() {
+                Ok(uploader) => match CoverWorker::new(artwork_source, uploader) {
+                    Ok(worker) => Some(worker),
+                    Err(error) => {
+                        warn!(%error, "could not start artwork worker; continuing without cover art");
+                        None
+                    }
+                },
                 Err(error) => {
-                    warn!(%error, "could not start artwork worker; continuing without cover art");
+                    warn!(%error, "could not initialize artwork TLS; continuing without cover art");
                     None
                 }
             },
@@ -213,9 +219,14 @@ fn monitor_loop(config: Config, stopping: Arc<AtomicBool>, cover_worker: Option<
         }
 
         if let Some(worker) = &cover_worker {
-            let current_key = playback
-                .as_ref()
-                .map(|item| CoverKey::new(&item.source_id, &item.track.artist, &item.track.title));
+            let current_key = playback.as_ref().map(|item| {
+                CoverKey::new(
+                    &item.source_id,
+                    &item.track.artist,
+                    &item.track.title,
+                    item.duration,
+                )
+            });
             if current_key != cover_key {
                 cover_key = current_key;
                 cover_url = None;
@@ -230,7 +241,7 @@ fn monitor_loop(config: Config, stopping: Arc<AtomicBool>, cover_worker: Option<
                             match result.url {
                                 Ok(url) => {
                                     if url.is_some() {
-                                        info!("uploaded current track artwork to imgdb.io");
+                                        info!("resolved current track artwork URL");
                                     }
                                     cover_url = url;
                                 }

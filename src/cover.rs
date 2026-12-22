@@ -20,14 +20,16 @@ pub struct CoverKey {
     pub source_id: String,
     pub artist: String,
     pub title: String,
+    pub duration: Option<Duration>,
 }
 
 impl CoverKey {
-    pub fn new(source_id: &str, artist: &str, title: &str) -> Self {
+    pub fn new(source_id: &str, artist: &str, title: &str, duration: Option<Duration>) -> Self {
         Self {
             source_id: source_id.to_owned(),
             artist: artist.to_owned(),
             title: title.to_owned(),
+            duration,
         }
     }
 }
@@ -38,6 +40,10 @@ pub struct CoverResult {
 }
 
 pub trait ThumbnailSource: Send + 'static {
+    fn resolve_cover_url(&self, _key: &CoverKey) -> Result<Option<String>, String> {
+        Ok(None)
+    }
+
     fn read_thumbnail(&self, key: &CoverKey) -> Result<Option<Vec<u8>>, String>;
 }
 
@@ -104,6 +110,9 @@ fn create_cover(
     uploader: &impl CoverUploader,
     key: &CoverKey,
 ) -> Result<Option<String>, String> {
+    if let Some(url) = source.resolve_cover_url(key)? {
+        return Ok(Some(url));
+    }
     let Some(bytes) = source.read_thumbnail(key)? else {
         return Ok(None);
     };
@@ -284,6 +293,18 @@ mod tests {
         }
     }
 
+    struct CatalogSource;
+
+    impl ThumbnailSource for CatalogSource {
+        fn resolve_cover_url(&self, _: &CoverKey) -> Result<Option<String>, String> {
+            Ok(Some("https://avatars.yandex.net/cover.jpg".to_owned()))
+        }
+
+        fn read_thumbnail(&self, _: &CoverKey) -> Result<Option<Vec<u8>>, String> {
+            panic!("a verified catalog URL should avoid the thumbnail upload fallback");
+        }
+    }
+
     #[test]
     fn accepts_supported_bounded_image_headers() {
         assert_eq!(
@@ -337,7 +358,7 @@ mod tests {
         let uploads = Arc::new(AtomicUsize::new(0));
         let worker = CoverWorker::new(FakeSource, FakeUploader(Arc::clone(&uploads)))
             .expect("worker thread should start");
-        let key = CoverKey::new("YandexMusic", "Artist", "Track");
+        let key = CoverKey::new("YandexMusic", "Artist", "Track", None);
 
         assert!(worker.request(key.clone()).is_ok());
         assert_eq!(
@@ -357,7 +378,7 @@ mod tests {
         assert_eq!(uploads.load(Ordering::SeqCst), 1);
 
         assert!(worker
-            .request(CoverKey::new("YandexMusic", "Artist", "Next Track"))
+            .request(CoverKey::new("YandexMusic", "Artist", "Next Track", None))
             .is_ok());
         worker
             .results
@@ -368,10 +389,22 @@ mod tests {
     }
 
     #[test]
+    fn uses_catalog_cover_before_uploading_a_windows_thumbnail() {
+        let uploads = Arc::new(AtomicUsize::new(0));
+        let key = CoverKey::new("YandexMusic", "Artist", "Track", None);
+
+        assert_eq!(
+            create_cover(&CatalogSource, &FakeUploader(Arc::clone(&uploads)), &key),
+            Ok(Some("https://avatars.yandex.net/cover.jpg".to_owned()))
+        );
+        assert_eq!(uploads.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
     fn reports_a_disconnected_worker_channel() {
         let worker = CoverWorker::new(PanickingSource, FakeUploader(Arc::new(AtomicUsize::new(0))))
             .expect("worker thread should start");
-        let key = CoverKey::new("YandexMusic", "Artist", "Track");
+        let key = CoverKey::new("YandexMusic", "Artist", "Track", None);
 
         assert!(worker.request(key.clone()).is_ok());
         for _ in 0..200 {
