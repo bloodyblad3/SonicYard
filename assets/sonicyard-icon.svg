@@ -1,40 +1,19 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 512 512">
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="88 88 336 336">
   <defs>
-    <radialGradient id="groove" cx=".34" cy=".28" r=".84">
-      <stop stop-color="#9E3844"/>
-      <stop offset=".62" stop-color="#702632"/>
-      <stop offset="1" stop-color="#381A24"/>
-    </radialGradient>
-    <linearGradient id="edge" x1="72" y1="70" x2="435" y2="442" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#FFE5A8"/>
-      <stop offset=".48" stop-color="#F48A5C"/>
-      <stop offset="1" stop-color="#D94C4B"/>
-    </linearGradient>
-    <radialGradient id="label" cx=".3" cy=".22" r=".88">
-      <stop stop-color="#FFF6D8"/>
-      <stop offset="1" stop-color="#E9C16E"/>
-    </radialGradient>
+    <radialGradient id="disc" cx=".34" cy=".28" r=".82"><stop stop-color="#A43B38"/><stop offset=".55" stop-color="#702329"/><stop offset="1" stop-color="#351820"/></radialGradient>
+    <radialGradient id="label" cx=".32" cy=".25" r=".8"><stop stop-color="#FFF6D6"/><stop offset="1" stop-color="#E9C77A"/></radialGradient>
+    <linearGradient id="note" x1="228" y1="217" x2="282" y2="297" gradientUnits="userSpaceOnUse"><stop stop-color="#F56A52"/><stop offset="1" stop-color="#A8262E"/></linearGradient>
   </defs>
-
-  <circle cx="256" cy="256" r="248" fill="url(#edge)"/>
-  <circle cx="256" cy="256" r="232" fill="url(#groove)" stroke="#FFF0C4" stroke-width="5"/>
-
-  <g fill="none" stroke-linecap="round">
-    <circle cx="256" cy="256" r="208" stroke="#E88773" stroke-opacity=".6" stroke-width="4"/>
-    <circle cx="256" cy="256" r="184" stroke="#321720" stroke-opacity=".8" stroke-width="4"/>
-    <circle cx="256" cy="256" r="160" stroke="#E88773" stroke-opacity=".48" stroke-width="3"/>
-    <circle cx="256" cy="256" r="137" stroke="#321720" stroke-opacity=".7" stroke-width="3"/>
+  <circle cx="256" cy="256" r="160" fill="url(#disc)" stroke="#4A1A21" stroke-width="3"/>
+  <g fill="none" stroke-width="2">
+    <circle cx="256" cy="256" r="148" stroke="#E78370" stroke-opacity=".48"/><circle cx="256" cy="256" r="139" stroke="#32171E" stroke-opacity=".75"/>
+    <circle cx="256" cy="256" r="130" stroke="#E78370" stroke-opacity=".34"/><circle cx="256" cy="256" r="121" stroke="#32171E" stroke-opacity=".75"/>
+    <circle cx="256" cy="256" r="112" stroke="#E78370" stroke-opacity=".34"/><circle cx="256" cy="256" r="103" stroke="#32171E" stroke-opacity=".75"/>
+    <circle cx="256" cy="256" r="94" stroke="#E78370" stroke-opacity=".34"/><circle cx="256" cy="256" r="85" stroke="#32171E" stroke-opacity=".75"/>
   </g>
-  <path d="M91 210a178 178 0 0 1 101-104" fill="none" stroke="#FFF5D7" stroke-linecap="round" stroke-opacity=".72" stroke-width="10"/>
-
-  <circle cx="256" cy="256" r="116" fill="url(#label)" stroke="#4D2029" stroke-opacity=".65" stroke-width="5"/>
-
-  <g fill="none" stroke="#762536" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M269 174v112m0-112 91-20v115" stroke-width="17"/>
-  </g>
-  <g fill="#F06450" stroke="#762536" stroke-width="7">
-    <circle cx="241" cy="304" r="31"/>
-    <circle cx="332" cy="284" r="31"/>
-  </g>
-  <circle cx="256" cy="256" r="7" fill="#FFF0C4"/>
+  <path d="M126 200a140 140 0 0 1 80-78" fill="none" stroke="#FFF8EF" stroke-opacity=".32" stroke-width="7" stroke-linecap="round"/>
+  <circle cx="256" cy="256" r="56" fill="url(#label)"/>
+  <path d="M224 266h8v-8h8v-8h8v8h8v-40h12v-8h12v8h-8v8h-8v48h-8v8h-8v8h-16v-8h-8v-8h-4v-8h4v-8Z" fill="#762329" fill-opacity=".5"/>
+  <path d="M220 262h8v-8h8v-8h8v8h8v-40h12v-8h12v8h-8v8h-8v48h-8v8h-8v8h-16v-8h-8v-8h-4v-8h4v-8Z" fill="url(#note)"/>
+  <path d="M240 250h4v8h-4zm16-38h12v4h-12z" fill="#FFB7A0"/>
 </svg>
