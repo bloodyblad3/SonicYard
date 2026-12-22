@@ -33,7 +33,7 @@ use windows::{
 const TRAY_MESSAGE: u32 = WM_APP + 1;
 const EXIT_COMMAND: usize = 1;
 const GITHUB_COMMAND: usize = 2;
-const TRAY_ICON_RESOURCE: usize = 1;
+const TRAY_ICON_RESOURCE: usize = 2;
 const AUTOSTART_COMMAND_ID: usize = 3;
 static AUTOSTART_COMMAND_LINE: OnceLock<String> = OnceLock::new();
 static TASKBAR_CREATED: OnceLock<u32> = OnceLock::new();
